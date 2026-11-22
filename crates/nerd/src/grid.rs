@@ -77,8 +77,17 @@ pub fn paint(
     focused: bool,
 ) {
     let selected = selection.map(Selection::range);
+    let clip = painter.clip_rect();
+    let first_row = ((clip.top() - grid.rect.top()) / grid.height)
+        .floor()
+        .max(0.0) as usize;
+    let last_row = (((clip.bottom() - grid.rect.top()) / grid.height).ceil() as usize)
+        .min(snapshot.rows);
+    let row_start = first_row * snapshot.cols;
+    let row_end = (last_row * snapshot.cols).min(snapshot.cells.len());
     // Paint backgrounds first so each wide glyph can extend into its trailing cell.
-    for (index, cell) in snapshot.cells.iter().enumerate() {
+    for index in row_start..row_end {
+        let cell = &snapshot.cells[index];
         let (row, col) = (index / snapshot.cols, index % snapshot.cols);
         let rect = grid.bounds(row, col, false);
         let (_, bg) = colors(cell, palette);
@@ -99,7 +108,8 @@ pub fn paint(
             painter.rect_filled(rect, 0.0, bg);
         }
     }
-    for (index, cell) in snapshot.cells.iter().enumerate() {
+    for index in row_start..row_end {
+        let cell = &snapshot.cells[index];
         if cell.hidden || cell.spacer {
             continue;
         }
