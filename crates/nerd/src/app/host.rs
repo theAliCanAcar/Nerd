@@ -668,19 +668,22 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
                 .collect::<Vec<_>>();
             let slot = slot(value)?;
             slot.session.write(&bytes)?;
-            Ok(view_of(&slot))
+            slot.dirty.store(true, Ordering::Relaxed);
+            Ok(json!({}))
         }
         "paste" => {
             let slot = slot(value)?;
             slot.session
                 .paste(value.get("text").and_then(Value::as_str).unwrap_or(""))?;
-            Ok(view_of(&slot))
+            slot.dirty.store(true, Ordering::Relaxed);
+            Ok(json!({}))
         }
         "key" => {
             let slot = slot(value)?;
             slot.session
                 .key(parse_key(value.get("key"))?, modifiers(value))?;
-            Ok(view_of(&slot))
+            slot.dirty.store(true, Ordering::Relaxed);
+            Ok(json!({}))
         }
         "mouse" => {
             let handled = slot(value)?.session.mouse(
