@@ -52,14 +52,14 @@ mod tests {
         Route {
             endpoint: "http://localhost:11434".to_string(),
             model: "test-model".to_string(),
-            key: None,
+            key: String::new(),
             ollama: true,
         }
     }
 
     #[test]
     fn processes_query_and_returns_structured_result() {
-        let result = smart_search_query(test_route(), "find the entry point".to_string())
+        let result = smart_search_query(&test_route(), "find the entry point".to_string())
             .expect("smart search should succeed with mocked provider");
         assert_eq!(result.query, "find the entry point");
         assert_eq!(result.matches, vec!["src/main.rs", "src/lib.rs", "README.md"]);
