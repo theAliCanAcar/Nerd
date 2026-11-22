@@ -21,6 +21,23 @@ impl SearchKind {
     }
 }
 
+/// Trigger prefix that routes the search box into smart (natural-language) search.
+pub(super) const SMART_PREFIX: &str = "/ai ";
+
+/// Parse raw search-box input, detecting the smart-search trigger.
+/// Returns the effective query text (trigger stripped) and the kind to use.
+/// When no trigger is present, the manually selected `fallback` kind is kept.
+pub(super) fn parse_query(input: &str, fallback: &SearchKind) -> (String, SearchKind) {
+    let trimmed = input.trim();
+    if let Some(rest) = trimmed.strip_prefix(SMART_PREFIX.trim_end()) {
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            let query = rest.trim().to_owned();
+            return (query.clone(), SearchKind::SmartSearch(query));
+        }
+    }
+    (trimmed.to_owned(), fallback.clone())
+}
+
 #[derive(Default)]
 pub(super) struct FileSearch {
     pub(super) open: bool,
@@ -37,46 +54,48 @@ pub(super) struct FileSearch {
 
 impl FileSearch {
     pub(super) fn sync(&mut self, ctx: &Context) {
-        let query = self.query.trim().to_owned();
-        if query == self.submitted && self.kind == self.submitted_kind {
+        let (query, kind) = parse_query(&self.query, &self.kind);
+        if query == self.submitted && kind == self.submitted_kind {
             return;
         }
         self.submitted = query.clone();
-        self.submitted_kind = self.kind.clone();
-        let kind = self.kind.clone();
+        self.submitted_kind = kind.clone();
         self.hits.clear();
         self.selected = 0;
-        if query.chars().count() < 2 {
-            self.pending = false;
-            self.job = None;
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let ctx = ctx.clone();
-        let _ = std::thread::Builder::new()
-            .name("nerd-find-path".into())
-            .spawn(move || {
-                let _ = tx.send((query.clone(), kind, find_paths(&query, kind)));
-                ctx.request_repaint();
-            });
+        self.job = None;
         self.pending = true;
+        let ctx = ctx.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
         self.job = Some(rx);
+        std::thread::spawn(move || {
+            let hits = find_paths(&query, &kind);
+            let _ = tx.send((query, kind, hits));
+            ctx.request_repaint();
+        });
     }
 
     pub(super) fn poll(&mut self) {
-        let ready = self.job.as_ref().and_then(|job| job.try_recv().ok());
-        if let Some((query, kind, hits)) = ready {
-            self.job = None;
-            self.pending = false;
-            if query == self.query.trim() && kind == self.kind {
-                self.hits = hits;
-                self.selected = 0;
+        let Some(rx) = self.job.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok((query, kind, hits)) => {
+                if query == self.submitted && kind == self.submitted_kind {
+                    self.hits = hits;
+                }
+                self.pending = false;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.job = Some(rx);
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.pending = false;
             }
         }
     }
 }
 
-fn find_paths(query: &str, kind: SearchKind) -> Vec<String> {
+fn find_paths(query: &str, kind: &SearchKind) -> Vec<String> {
     let mut hits = Vec::new();
     #[cfg(target_os = "macos")]
     if let Ok(output) = std::process::Command::new("/usr/bin/mdfind")
@@ -212,17 +231,62 @@ fn walk_paths(
             continue;
         }
         let path = entry.path();
-        let is_dir = path.is_dir();
-        let allowed = match kind {
-            SearchKind::All | SearchKind::SmartSearch(_) => true,
-            SearchKind::Files => !is_dir,
-            SearchKind::Folders => is_dir,
-        };
-        if allowed && name.to_lowercase().contains(&needle) {
-            hits.push(path.display().to_string());
+        if name.to_lowercase().contains(&needle) {
+            let folder = path.is_dir();
+            let allowed = match kind {
+                SearchKind::All | SearchKind::SmartSearch(_) => true,
+                SearchKind::Files => !folder,
+                SearchKind::Folders => folder,
+            };
+            if allowed {
+                hits.push(path.display().to_string());
+            }
         }
-        if is_dir {
+        if path.is_dir() {
             walk_paths(&path, query, kind, hits, depth + 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smart_prefix_parses_into_smart_search() {
+        let (query, kind) = parse_query("/ai find my invoices from march", &SearchKind::All);
+        assert_eq!(query, "find my invoices from march");
+        assert_eq!(
+            kind,
+            SearchKind::SmartSearch("find my invoices from march".to_owned())
+        );
+    }
+
+    #[test]
+    fn smart_prefix_without_query_still_triggers() {
+        let (query, kind) = parse_query("/ai", &SearchKind::Files);
+        assert_eq!(query, "");
+        assert_eq!(kind, SearchKind::SmartSearch(String::new()));
+    }
+
+    #[test]
+    fn plain_input_keeps_fallback_kind() {
+        let (query, kind) = parse_query("report.pdf", &SearchKind::Files);
+        assert_eq!(query, "report.pdf");
+        assert_eq!(kind, SearchKind::Files);
+    }
+
+    #[test]
+    fn slash_ai_in_middle_does_not_trigger() {
+        let (query, kind) = parse_query("notes /ai later", &SearchKind::All);
+        assert_eq!(query, "notes /ai later");
+        assert_eq!(kind, SearchKind::All);
+    }
+
+    #[test]
+    fn similar_prefix_does_not_trigger() {
+        let (query, kind) = parse_query("/aidoc.txt", &SearchKind::All);
+        assert_eq!(query, "/aidoc.txt");
+        assert_eq!(kind, SearchKind::All);
     }
 }
