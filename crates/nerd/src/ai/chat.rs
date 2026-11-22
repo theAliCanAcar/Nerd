@@ -679,15 +679,16 @@ impl CodeExamples {
         }
         let palette = crate::theme::current(ctx);
         let available = ctx.content_rect().size();
-        let width = (available.x - 56.0).clamp(280.0, 620.0);
-        let list_height = (available.y - 340.0).clamp(48.0, 420.0);
-        let dialog_height = (available.y - 32.0).max(180.0);
+        let width = (available.x * 0.72).clamp(520.0, 960.0);
+        let list_height = (available.y - 340.0).clamp(160.0, 620.0);
+        let dialog_height = (available.y - 32.0).max(480.0);
         let mut retry = false;
         let mut edit_request = false;
         let response = Modal::new(egui::Id::new("code examples"))
             .frame(crate::chrome::dialog_frame(palette))
             .show(ctx, |ui| {
                 ui.set_width(width);
+                ui.set_min_size(egui::vec2(width, 480.0));
                 egui::ScrollArea::vertical()
                     .id_salt("assistant dialog content")
                     .max_height(dialog_height)
