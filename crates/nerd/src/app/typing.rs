@@ -224,6 +224,7 @@ impl TerminalInput<'_> {
                     *self.wheel += delta.y * scale;
                     let lines = (*self.wheel as i32).clamp(-32, 32);
                     *self.wheel -= lines as f32;
+                    if lines != 0 { changed = true; }
                     if lines != 0 {
                         let mouse = if lines > 0 {
                             MouseEvent::WheelUp
