@@ -506,7 +506,19 @@ impl TerminalApp {
         let nudge = egui::Area::new(egui::Id::new("return to latest"))
             .anchor(egui::Align2::RIGHT_BOTTOM, [-14.0, -12.0])
             .order(egui::Order::Foreground)
-            .show(ctx, |ui| ui.button("Jump to Latest"));
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(palette.chrome)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(10)
+                    .inner_margin(egui::Margin::symmetric(12, 7))
+                    .show(ui, |ui| {
+                        ui.style_mut().visuals.widgets.inactive.bg_fill = palette.accent;
+                        ui.style_mut().visuals.widgets.hovered.bg_fill = palette.accent;
+                        ui.button(RichText::new("Jump to Latest").color(palette.action_text))
+                    })
+                    .inner
+            });
         if nudge.inner.clicked() {
             if let Some(session) = &tab.session {
                 session.scroll_to_bottom();
