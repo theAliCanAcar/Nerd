@@ -310,14 +310,20 @@ impl Shell for RemoteSession {
             .map(|_| ())
     }
     fn write(&self, bytes: &[u8]) -> Result<()> {
-        self.client
-            .call(json!({"op": "write", "sid": self.sid, "bytes": bytes}))
-            .map(|_| ())
+        let reply = self
+            .client
+            .call(json!({"op": "write", "sid": self.sid, "bytes": bytes}))?;
+        store_snap(&self.client, self.sid, &reply);
+        (self.client.repaint)();
+        Ok(())
     }
     fn paste(&self, text: &str) -> Result<()> {
-        self.client
-            .call(json!({"op": "paste", "sid": self.sid, "text": text}))
-            .map(|_| ())
+        let reply = self
+            .client
+            .call(json!({"op": "paste", "sid": self.sid, "text": text}))?;
+        store_snap(&self.client, self.sid, &reply);
+        (self.client.repaint)();
+        Ok(())
     }
     fn snapshot(&self) -> Snapshot {
         self.client
@@ -395,16 +401,17 @@ impl Shell for RemoteSession {
         }
     }
     fn key(&self, key: Key, modifiers: Modifiers) -> Result<()> {
-        self.client
-            .call(json!({
-                "op": "key",
-                "sid": self.sid,
-                "key": key_value(key),
-                "shift": modifiers.shift,
-                "alt": modifiers.alt,
-                "ctrl": modifiers.ctrl,
-            }))
-            .map(|_| ())
+        let reply = self.client.call(json!({
+            "op": "key",
+            "sid": self.sid,
+            "key": key_value(key),
+            "shift": modifiers.shift,
+            "alt": modifiers.alt,
+            "ctrl": modifiers.ctrl,
+        }))?;
+        store_snap(&self.client, self.sid, &reply);
+        (self.client.repaint)();
+        Ok(())
     }
     fn mouse(
         &self,
