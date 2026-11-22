@@ -84,11 +84,14 @@ pub fn app_shortcut(key: EguiKey, modifiers: egui::Modifiers) -> Option<Action> 
 }
 
 pub fn terminal_key(key: EguiKey, m: egui::Modifiers) -> Option<(Key, Modifiers)> {
-    if m.mac_cmd {
+    // On macOS the Command key is reported as `mac_cmd` and must stay reserved
+    // for app shortcuts (tabs, splits, palettes). The Control key is `ctrl`.
+    // On Windows/Linux Ctrl arrives as `ctrl`; `mac_cmd` is never set.
+    if m.mac_cmd && !m.ctrl {
         return None;
     }
     let mods = Modifiers {
-        ctrl: m.ctrl,
+        ctrl: m.ctrl || m.mac_cmd,
         alt: m.alt,
         shift: m.shift,
     };
