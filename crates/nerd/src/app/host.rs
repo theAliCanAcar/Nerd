@@ -310,11 +310,11 @@ impl Shell for RemoteSession {
             .map(|_| ())
     }
     fn write(&self, bytes: &[u8]) -> Result<()> {
-        let reply = self
-            .client
-            .call(json!({"op": "write", "sid": self.sid, "bytes": bytes}))?;
-        store_snap(&self.client, self.sid, &reply);
-        (self.client.repaint)();
+        // Fire-and-forget: the host streams snapshots back via the read loop,
+        // which stores them and triggers a repaint. Blocking here for a reply
+        // added 1–2s of latency to every keystroke.
+        self.client
+            .send(json!({"op": "write", "sid": self.sid, "bytes": bytes}))?;
         Ok(())
     }
     fn paste(&self, text: &str) -> Result<()> {
