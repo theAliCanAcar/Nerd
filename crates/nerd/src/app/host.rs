@@ -659,20 +659,21 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
                 .filter_map(Value::as_u64)
                 .map(|byte| byte as u8)
                 .collect::<Vec<_>>();
-            slot(value)?.session.write(&bytes)?;
-            Ok(json!({}))
+            let slot = slot(value)?;
+            slot.session.write(&bytes)?;
+            Ok(immediate_view(&slot))
         }
         "paste" => {
-            slot(value)?
-                .session
+            let slot = slot(value)?;
+            slot.session
                 .paste(value.get("text").and_then(Value::as_str).unwrap_or(""))?;
-            Ok(json!({}))
+            Ok(immediate_view(&slot))
         }
         "key" => {
-            slot(value)?
-                .session
+            let slot = slot(value)?;
+            slot.session
                 .key(parse_key(value.get("key"))?, modifiers(value))?;
-            Ok(json!({}))
+            Ok(immediate_view(&slot))
         }
         "mouse" => {
             let handled = slot(value)?.session.mouse(
