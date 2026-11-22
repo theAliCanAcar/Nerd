@@ -1,5 +1,5 @@
-use nerd_terminal::{Key, Modifiers};
 use eframe::egui::{self, Key as EguiKey};
+use nerd_terminal::{Key, Modifiers};
 
 #[derive(Clone, Copy)]
 pub enum Action {

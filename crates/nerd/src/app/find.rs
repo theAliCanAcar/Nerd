@@ -89,7 +89,14 @@ fn find_paths(query: &str, kind: SearchKind) -> Vec<String> {
     }
     if query.split_whitespace().nth(1).is_some() {
         if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            phrase_paths(&std::path::PathBuf::from(home), query, kind, &mut hits, &mut 0, 0);
+            phrase_paths(
+                &std::path::PathBuf::from(home),
+                query,
+                kind,
+                &mut hits,
+                &mut 0,
+                0,
+            );
         }
     }
     if hits.is_empty() {
@@ -98,7 +105,9 @@ fn find_paths(query: &str, kind: SearchKind) -> Vec<String> {
         }
     }
     let phrase = query.to_lowercase();
-    hits.sort_by(|left, right| name_has_phrase(right, &phrase).cmp(&name_has_phrase(left, &phrase)));
+    hits.sort_by(|left, right| {
+        name_has_phrase(right, &phrase).cmp(&name_has_phrase(left, &phrase))
+    });
     hits.dedup();
     if kind != SearchKind::All {
         hits.retain(|path| {
@@ -126,7 +135,11 @@ pub(super) fn home_path(path: &str) -> String {
 
 fn name_has_phrase(path: &str, phrase: &str) -> i32 {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    if name.to_lowercase().contains(phrase) { 1 } else { 0 }
+    if name.to_lowercase().contains(phrase) {
+        1
+    } else {
+        0
+    }
 }
 
 fn phrase_paths(
@@ -147,7 +160,12 @@ fn phrase_paths(
     for entry in entries.flatten() {
         let raw = entry.file_name();
         let name = raw.to_string_lossy();
-        if name.starts_with('.') || matches!(name.as_ref(), "node_modules" | "Library" | "target" | ".git") {
+        if name.starts_with('.')
+            || matches!(
+                name.as_ref(),
+                "node_modules" | "Library" | "target" | ".git"
+            )
+        {
             continue;
         }
         let path = entry.path();
@@ -167,7 +185,13 @@ fn phrase_paths(
     }
 }
 
-fn walk_paths(dir: &std::path::Path, query: &str, kind: SearchKind, hits: &mut Vec<String>, depth: usize) {
+fn walk_paths(
+    dir: &std::path::Path,
+    query: &str,
+    kind: SearchKind,
+    hits: &mut Vec<String>,
+    depth: usize,
+) {
     if hits.len() >= 40 || depth > 4 {
         return;
     }

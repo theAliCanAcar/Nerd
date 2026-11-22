@@ -61,7 +61,10 @@ pub fn install(ctx: &Context) -> muda::Result<Menu> {
                 "split-down",
                 "Split Down",
                 true,
-                Some(Accelerator::new(Modifiers::META | Modifiers::SHIFT, Code::KeyD)),
+                Some(Accelerator::new(
+                    Modifiers::META | Modifiers::SHIFT,
+                    Code::KeyD,
+                )),
             ),
             &MenuItem::with_id("rename-session", "Rename Session…", true, None),
             &item("close-tab", "Close Tab", Code::KeyW),
@@ -93,7 +96,7 @@ pub fn install(ctx: &Context) -> muda::Result<Menu> {
             ),
             &MenuItem::with_id(
                 "ask-ai",
-                "Ask AI…",
+                "Ask Nerd!…",
                 true,
                 Some(Accelerator::new(
                     Modifiers::META | Modifiers::SHIFT,

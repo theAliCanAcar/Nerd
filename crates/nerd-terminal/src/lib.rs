@@ -338,6 +338,10 @@ impl Session {
         term.scroll_display(Scroll::Delta(delta));
     }
 
+    pub fn title(&self) -> Option<String> {
+        self.events.0.status.lock().unwrap().title.clone()
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let term = self.terminal.lock();
         let content = term.renderable_content();

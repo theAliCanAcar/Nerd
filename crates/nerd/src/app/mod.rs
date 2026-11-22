@@ -13,25 +13,26 @@ pub fn serve_host() {
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nerd_terminal::{Key as TermKey, Modifiers, MouseButton, MouseEvent, SearchMatch, Session};
 use eframe::egui::{
     self, Align, Button, Context, Event, Frame, ImeEvent, Key, Layout, Margin, Modal,
     MouseWheelUnit, PointerButton, RichText, Sense, Stroke, ThemePreference, Ui, Vec2,
     ViewportCommand,
 };
+use nerd_terminal::{Key as TermKey, Modifiers, MouseButton, MouseEvent, SearchMatch, Session};
 
 use crate::chrome::{self, Icon};
-use crate::labs;
 use crate::grid::{self, CellPosition, Geometry, Selection};
 use crate::input::{self, Action, MAC};
+use crate::labs;
 use crate::theme::{self, FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, Palette};
 use crate::{ai, commands};
 use find::FileSearch;
 use layout::{DropSide, Screens};
 
-const SIDEBAR_WIDTH: f32 = 210.0;
-const SIDEBAR_MIN_WINDOW: f32 = 680.0;
+const SIDEBAR_WIDTH: f32 = 236.0;
+const SIDEBAR_MIN_WINDOW: f32 = 740.0;
 const SEARCH_ID: &str = "terminal search";
+const IDLE_TIP_DELAY: f64 = 10.0;
 
 enum ScreenRequest {
     Split { from: usize, side_by_side: bool },
@@ -111,6 +112,7 @@ pub struct TerminalApp {
     settings_page: SettingsPage,
     rename: Option<String>,
     focus_rename: bool,
+    rename_opened_this_frame: bool,
     cursor_style: theme::CursorStyle,
     assistant: ai::Panel,
     prompt: ai::ShellPrompt,
@@ -125,8 +127,6 @@ pub struct TerminalApp {
     phrase: Option<String>,
     phrase_job: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     file_search: FileSearch,
-    provider_probe: Option<std::sync::mpsc::Receiver<bool>>,
-    provider_checked: bool,
     ai_preferences: ai::Preferences,
     commands: commands::Palette,
     read_output: Option<String>,
@@ -139,6 +139,11 @@ pub struct TerminalApp {
     mouse_cell: Option<CellPosition>,
     wheel: f32,
     selecting: bool,
+    last_activity: f64,
+    idle_tip_started: Option<f64>,
+    idle_tip_index: usize,
+    idle_tip_rect: Option<egui::Rect>,
+    idle_tip_added_until: Option<f64>,
     cwd: Option<PathBuf>,
     host: Option<host::HostClient>,
     #[cfg(target_os = "macos")]
@@ -181,6 +186,7 @@ impl TerminalApp {
             settings_page: SettingsPage::default(),
             rename: None,
             focus_rename: false,
+            rename_opened_this_frame: false,
             cursor_style: theme::CursorStyle::load(cc.storage),
             assistant: ai::Panel::default(),
             prompt: ai::ShellPrompt::default(),
@@ -195,8 +201,6 @@ impl TerminalApp {
             phrase: None,
             phrase_job: None,
             file_search: FileSearch::default(),
-            provider_probe: None,
-            provider_checked: false,
             ai_preferences: ai::Preferences::load(cc.storage),
             commands: commands::Palette::default(),
             read_output: None,
@@ -209,6 +213,11 @@ impl TerminalApp {
             mouse_cell: None,
             wheel: 0.0,
             selecting: false,
+            last_activity: ctx.input(|input| input.time),
+            idle_tip_started: None,
+            idle_tip_index: 0,
+            idle_tip_rect: None,
+            idle_tip_added_until: None,
             cwd: cwd.clone(),
             host: host::connect(ctx),
             #[cfg(target_os = "macos")]
@@ -252,13 +261,16 @@ impl TerminalApp {
                 }
             }
         }
-        let ready = self.phrase_job.as_ref().and_then(|job| match job.try_recv() {
-            Ok(result) => Some(result),
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Some(Err("The model request stopped.".into()))
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-        });
+        let ready = self
+            .phrase_job
+            .as_ref()
+            .and_then(|job| match job.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("The model request stopped.".into()))
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            });
         if let Some(result) = ready {
             self.phrase_job = None;
             if let Ok(answer) = result {
@@ -280,7 +292,9 @@ impl TerminalApp {
         let tab = &mut self.tabs[self.active];
         tab.used = true;
         if let Some(session) = &tab.session {
-            let mut bytes = command.into_bytes();
+            // Replace any unsubmitted prompt text so the generated command runs by itself.
+            let mut bytes = vec![0x15, 0x0b]; // Ctrl+U, then Ctrl+K.
+            bytes.extend(command.into_bytes());
             bytes.push(b'\r');
             if let Err(error) = session.write(&bytes) {
                 tab.error = Some(format!("Could not run the command: {error:#}"));
@@ -317,7 +331,8 @@ impl TerminalApp {
             Some(current) => {
                 let split_id = self.next_split;
                 self.next_split += 1;
-                self.layout.split_around(current, id, side_by_side, split_id);
+                self.layout
+                    .split_around(current, id, side_by_side, split_id);
             }
             None => self.layout = Screens::Shell(id),
         }
@@ -368,7 +383,9 @@ impl TerminalApp {
             match client.open(size.0, size.1, self.cwd.as_deref()) {
                 Ok(shell) => return (Some(shell), None),
                 Err(error) => {
-                    eprintln!("Could not reach the session host, opening a shell in this window: {error:#}")
+                    eprintln!(
+                        "Could not reach the session host, opening a shell in this window: {error:#}"
+                    )
                 }
             }
         }
@@ -469,6 +486,7 @@ impl TerminalApp {
                         .unwrap_or_default(),
                 );
                 self.focus_rename = true;
+                self.rename_opened_this_frame = true;
             }
             Action::Shortcuts => self.shortcuts_open = true,
             Action::ReadOutput => {
@@ -516,24 +534,6 @@ impl eframe::App for TerminalApp {
     }
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        if !self.provider_checked && self.ai_preferences.model().is_none() && !self.ai_preferences.wizard {
-            self.provider_checked = true;
-            let (tx, rx) = std::sync::mpsc::channel();
-            let ctx = ctx.clone();
-            let _ = std::thread::Builder::new().name("nerd-ollama-probe".into()).spawn(move || {
-                let _ = tx.send(ai::ollama_reachable());
-                ctx.request_repaint();
-            });
-            self.provider_probe = Some(rx);
-        }
-        if let Some(probe) = &self.provider_probe {
-            if let Ok(running) = probe.try_recv() {
-                self.provider_probe = None;
-                if !running && self.ai_preferences.model().is_none() {
-                    self.ai_preferences.open_wizard();
-                }
-            }
-        }
         let modal_open = self.paste.is_some()
             || self.shortcuts_open
             || self.file_search.open
@@ -554,6 +554,17 @@ impl eframe::App for TerminalApp {
             }
         });
         let mut events = ctx.input(|i| i.events.clone());
+        let now = ctx.input(|input| input.time);
+        // Mouse movement is allowed so users can reach the tip's Add to line action.
+        // Keyboard input dismisses the tip and restarts the idle timer.
+        let user_activity = events
+            .iter()
+            .any(|event| matches!(event, Event::Key { pressed: true, .. } | Event::Text(_)));
+        if user_activity {
+            self.last_activity = now;
+            self.idle_tip_started = None;
+            self.idle_tip_added_until = None;
+        }
         if !modal_open {
             if self.toolbar_focused && ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.toolbar_focused = false;
@@ -591,10 +602,8 @@ impl eframe::App for TerminalApp {
         let use_sidebar = self.sidebar_visible && ctx.content_rect().width() >= SIDEBAR_MIN_WINDOW;
         if use_sidebar {
             self.sidebar(ctx, palette);
-            self.workspace_header(ctx, palette);
-        } else {
-            self.toolbar(ctx, palette);
         }
+        self.toolbar(ctx, palette);
         let searching = self.search.is_some();
         self.search_bar(ctx, palette);
         self.shortcut_bar(ctx, palette);
@@ -612,14 +621,14 @@ impl eframe::App for TerminalApp {
                     } else {
                         palette.terminal
                     })
-                    .inner_margin(if use_sidebar { 13 } else { 0 }),
+                    .inner_margin(if use_sidebar { 16 } else { 0 }),
             )
             .show(ctx, |ui| {
                 let pane = ui.max_rect();
                 if use_sidebar {
                     ui.painter().rect(
                         pane,
-                        10,
+                        14,
                         palette.terminal,
                         Stroke::new(1.0, palette.border),
                         egui::StrokeKind::Inside,
@@ -629,5 +638,26 @@ impl eframe::App for TerminalApp {
             });
         self.poll_phrase(ctx);
         self.modal(ctx);
+        let assistant_open = self.search.is_some()
+            || self.paste.is_some()
+            || self.shortcuts_open
+            || self.file_search.open
+            || self.settings_open
+            || self.read_output.is_some()
+            || self.assistant.open
+            || self.prompt.open
+            || self.examples.open
+            || self.pending_run.is_some()
+            || self.labs.open
+            || self.ai_preferences.wizard
+            || self.commands.open
+            || self.rename.is_some();
+        let terminal_visible = self.tabs.get(self.active).is_some_and(|tab| {
+            tab.session
+                .as_ref()
+                .is_some_and(|session| !session.exited())
+                && !tab.scrolled
+        });
+        self.idle_tip(ctx, palette, terminal_visible && !assistant_open);
     }
 }

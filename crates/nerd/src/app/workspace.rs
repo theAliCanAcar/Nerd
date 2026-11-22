@@ -1,4 +1,4 @@
-use super::find::{home_path, SearchKind};
+use super::find::{SearchKind, home_path};
 use super::typing::TerminalInput;
 use super::widgets::*;
 use super::*;
@@ -12,12 +12,7 @@ impl TerminalApp {
             }
         }
         self.drop_hint = None;
-        let mut rect = ui.max_rect();
-        if self.tabbed {
-            let strip = rect.with_max_y((rect.top() + 36.0).min(rect.bottom()));
-            self.tab_strip(ui, palette, strip);
-            rect = rect.with_min_y(strip.bottom());
-        }
+        let rect = ui.max_rect();
         if self.tabbed {
             if let Some(id) = self.tabs.get(self.active).map(|tab| tab.id) {
                 self.paint_pane(ui, palette, events, rect, id);
@@ -29,7 +24,9 @@ impl TerminalApp {
         let ctx = ui.ctx().clone();
         let released = ctx.input(|input| input.pointer.any_released());
         if released {
-            if let (Some(shell), Some((target, side))) = (self.dragging_pane.take(), self.drop_hint.take()) {
+            if let (Some(shell), Some((target, side))) =
+                (self.dragging_pane.take(), self.drop_hint.take())
+            {
                 let split_id = self.next_split;
                 self.next_split += 1;
                 self.layout.move_beside(shell, target, side, split_id);
@@ -69,6 +66,12 @@ impl TerminalApp {
                 let (first_rect, bar, second_rect) = divide(rect, *side_by_side, *ratio);
                 self.paint_node(ui, palette, events, first_rect, first);
                 self.paint_node(ui, palette, events, second_rect, second);
+                let line = if *side_by_side {
+                    egui::Rect::from_center_size(bar.center(), egui::vec2(1.0, bar.height()))
+                } else {
+                    egui::Rect::from_center_size(bar.center(), egui::vec2(bar.width(), 1.0))
+                };
+                ui.painter().rect_filled(line, 0.0, palette.border);
                 let response = ui.interact(bar, ui.id().with(("screen split", *id)), Sense::drag());
                 if response.hovered() || response.dragged() {
                     ui.ctx().set_cursor_icon(if *side_by_side {
@@ -82,37 +85,6 @@ impl TerminalApp {
                     self.layout.set_ratio(*id, ratio);
                 }
             }
-        }
-    }
-
-    fn tab_strip(&mut self, ui: &mut Ui, palette: &Palette, rect: egui::Rect) {
-        ui.painter().rect_filled(rect, 0.0, palette.chrome);
-        let mut bar = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect.shrink2(egui::vec2(8.0, 4.0)))
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        let mut chosen = None;
-        let mut closed = None;
-        for (index, tab) in self.tabs.iter().enumerate() {
-            let active = index == self.active;
-            let name = elide(&tab.display_name(), 22);
-            let tab_button = bar
-                .add(Button::new(name).selected(active).min_size(egui::vec2(0.0, 24.0)));
-            if tab_button.clicked() {
-                chosen = Some(index);
-            }
-            let close = bar
-                .add(Button::new("×").min_size(egui::vec2(22.0, 24.0)))
-                .on_hover_text("Close this screen");
-            if close.clicked() {
-                closed = Some(index);
-            }
-        }
-        if let Some(index) = closed {
-            self.screen_request = Some(ScreenRequest::Close(self.tabs[index].id));
-        } else if let Some(index) = chosen {
-            self.activate(index);
         }
     }
 
@@ -131,7 +103,15 @@ impl TerminalApp {
         let header_bottom = (rect.top() + 28.0).clamp(rect.top(), rect.bottom());
         let header = rect.with_max_y(header_bottom);
         let body = rect.with_min_y(header.bottom());
-        ui.painter().rect_filled(header, 0.0, if active { palette.chrome } else { palette.workspace });
+        ui.painter().rect_filled(
+            header,
+            0.0,
+            if active {
+                palette.chrome
+            } else {
+                palette.workspace
+            },
+        );
         if active {
             ui.painter().rect_filled(
                 egui::Rect::from_min_size(header.left_top(), egui::vec2(2.0, header.height())),
@@ -147,57 +127,56 @@ impl TerminalApp {
                 .layout(Layout::right_to_left(Align::Center)),
         );
         bar.set_clip_rect(header);
-        let close = bar
-            .add(Button::new(RichText::new("×").size(16.0)).min_size(egui::vec2(26.0, 22.0)))
-            .on_hover_text("Close this screen");
+        let close = chrome::mark(&mut bar, palette, Icon::Close, "Close this screen");
         let down = if !tabbed {
-            Some(
-                bar.add(Button::new(" ").min_size(egui::vec2(26.0, 22.0)))
-                    .on_hover_text(shortcut("Split down  ⌘⇧D", "Split down  Ctrl+Alt+D")),
-            )
+            Some(chrome::mark(
+                &mut bar,
+                palette,
+                Icon::SplitDown,
+                shortcut("Split down  ⌘⇧D", "Split down  Ctrl+Alt+D"),
+            ))
         } else {
             None
         };
         let right = if !tabbed {
-            Some(
-                bar.add(Button::new(" ").min_size(egui::vec2(26.0, 22.0)))
-                    .on_hover_text(shortcut("Split right  ⌘D", "Split right  Ctrl+Shift+D")),
-            )
+            Some(chrome::mark(
+                &mut bar,
+                palette,
+                Icon::SplitRight,
+                shortcut("Split right  ⌘D", "Split right  Ctrl+Shift+D"),
+            ))
         } else {
             None
         };
-        let mode = bar
-            .add(Button::new(if tabbed { "Split" } else { "Tabs" }).min_size(egui::vec2(52.0, 22.0)))
-            .on_hover_text(if tabbed {
-                "Show several shells at once"
-            } else {
-                "Show one shell at a time"
-            });
-        if let Some(right) = &right {
-            draw_split(&bar, right.rect.center(), true, palette.foreground);
-        }
-        if let Some(down) = &down {
-            draw_split(&bar, down.rect.center(), false, palette.foreground);
-        }
         let used = close.rect.width()
             + right.as_ref().map(|r| r.rect.width()).unwrap_or(0.0)
             + down.as_ref().map(|r| r.rect.width()).unwrap_or(0.0)
-            + mode.rect.width()
             + 28.0;
         let room = ((header.width() - used) / 7.0).floor().max(4.0) as usize;
         let title = bar.painter().layout_no_wrap(
             elide(&name, room),
             egui::FontId::proportional(12.0),
-            if active { palette.foreground } else { palette.muted },
+            if active {
+                palette.foreground
+            } else {
+                palette.muted
+            },
         );
         let handle = bar.allocate_response(
             egui::vec2(bar.available_width().max(24.0), header.height()),
             Sense::click_and_drag(),
         );
         bar.painter().galley(
-            egui::pos2(header.left() + 12.0, header.center().y - title.size().y * 0.5),
+            egui::pos2(
+                header.left() + 12.0,
+                header.center().y - title.size().y * 0.5,
+            ),
             title,
-            if active { palette.foreground } else { palette.muted },
+            if active {
+                palette.foreground
+            } else {
+                palette.muted
+            },
         );
         if handle.drag_started() && !tabbed {
             self.dragging_pane = Some(shell_id);
@@ -212,7 +191,9 @@ impl TerminalApp {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if handle.hovered() && !tabbed {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-            handle.clone().on_hover_text("Drag onto another screen to move it");
+            handle
+                .clone()
+                .on_hover_text("Drag onto another screen to move it");
         }
         if close.clicked() {
             self.screen_request = Some(ScreenRequest::Close(shell_id));
@@ -226,22 +207,31 @@ impl TerminalApp {
                 from: shell_id,
                 side_by_side: true,
             });
-        } else if mode.clicked() {
-            self.tabbed = !self.tabbed;
         }
         if let Some(pointer) = ui.ctx().input(|input| input.pointer.latest_pos()) {
-            if self.dragging_pane.is_some() && self.dragging_pane != Some(shell_id) && rect.contains(pointer) {
+            if self.dragging_pane.is_some()
+                && self.dragging_pane != Some(shell_id)
+                && rect.contains(pointer)
+            {
                 self.drop_hint = Some((shell_id, drop_side(rect, pointer)));
             }
         }
         if let Some((target, side)) = self.drop_hint {
             if target == shell_id {
-                ui.painter().rect_filled(drop_zone(rect, side), 6.0, palette.accent.gamma_multiply(0.28));
+                ui.painter().rect_filled(
+                    drop_zone(rect, side),
+                    6.0,
+                    palette.accent.gamma_multiply(0.28),
+                );
             }
         }
         let ctx = ui.ctx().clone();
         let grid = Geometry::new(ui, body, self.font_size);
-        let response = ui.interact(body, ui.id().with(("shell surface", shell_id)), Sense::click_and_drag());
+        let response = ui.interact(
+            body,
+            ui.id().with(("shell surface", shell_id)),
+            Sense::click_and_drag(),
+        );
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Terminal output")
         });
@@ -406,33 +396,35 @@ impl TerminalApp {
                     grid.rect.min + egui::vec2(col as f32 * grid.width, row as f32 * grid.height);
                 let cursor_rect = egui::Rect::from_min_size(pos, egui::vec2(1.0, grid.height));
                 if snapshot.scrollback_offset == 0
-                    && let Some(mark) = snapshot.cursor.map(|cursor| grid::agent_rect(&grid, cursor))
+                    && let Some(mark) = snapshot
+                        .cursor
+                        .map(|cursor| grid::agent_rect(&grid, cursor))
                 {
-                    let response = ui.interact(mark, ui.id().with(("ai agent", shell_id)), Sense::click());
+                    let response =
+                        ui.interact(mark, ui.id().with(("ai agent", shell_id)), Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Ask Nerd!")
+                    });
                     grid::paint_agent(
                         &ui.painter_at(mark),
                         mark,
                         palette.accent,
-                        ctx.input(|input| input.time),
+                        palette.accent_surface,
                     );
-                    let response = response.on_hover_text("Describe a command");
-                    if response.hovered() || response.clicked() {
-                        ctx.request_repaint_after(std::time::Duration::from_millis(50));
-                    } else {
-                        ctx.request_repaint_after(std::time::Duration::from_millis(90));
-                    }
+                    let response =
+                        response.on_hover_text("Ask Nerd! Turn a task into command steps");
                     if response.clicked() {
                         self.examples.summon();
                     }
                 }
                 if self.phrase.is_some() || self.phrase_job.is_some() {
                     let galley = ui.painter().layout_no_wrap(
-                        "asking AI…".to_owned(),
+                        "Preparing Ask Nerd!…".to_owned(),
                         egui::FontId::proportional(12.0),
                         palette.muted,
                     );
-                    let label = pos
-                        + egui::vec2(grid.width + 42.0, (grid.height - galley.size().y) * 0.5);
+                    let label =
+                        pos + egui::vec2(grid.width + 42.0, (grid.height - galley.size().y) * 0.5);
                     ui.painter().galley(label, galley, palette.muted);
                     ctx.request_repaint_after(std::time::Duration::from_millis(120));
                 }
@@ -474,7 +466,7 @@ impl TerminalApp {
             ctx.request_repaint();
         }
 
-            if restart {
+        if restart {
             let (id, size) = (tab.id, tab.size);
             let custom_title = tab.custom_title.take();
             self.tabs[index] = self.make_tab(&ctx, id, size);
@@ -499,8 +491,9 @@ impl TerminalApp {
                 .show(ctx, |ui| {
                     Frame::new()
                         .fill(palette.chrome)
-                        .corner_radius(6)
-                        .inner_margin(8)
+                        .stroke(Stroke::new(1.0, palette.border))
+                        .corner_radius(10)
+                        .inner_margin(12)
                         .show(ui, |ui| {
                             ui.label(RichText::new(elide(error, 58)).color(palette.error))
                                 .on_hover_text(error);
@@ -525,31 +518,34 @@ impl TerminalApp {
 
     pub(super) fn modal(&mut self, ctx: &Context) {
         if let Some(name) = &mut self.rename {
-            let response = Modal::new(egui::Id::new("rename session")).show(ctx, |ui| {
-                ui.set_min_width(300.0);
-                ui.heading("Rename session");
-                ui.label("Leave the name blank to use the shell title.");
-                let field = ui.add(
-                    egui::TextEdit::singleline(name)
-                        .hint_text("Session name")
-                        .char_limit(64),
-                );
-                if std::mem::take(&mut self.focus_rename) {
-                    field.request_focus();
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let save = ui.button("Save").clicked()
-                        || (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
-                    (save, ui.button("Cancel").clicked())
-                })
-                .inner
-            });
+            let just_opened = std::mem::take(&mut self.rename_opened_this_frame);
+            let response = Modal::new(egui::Id::new("rename session"))
+                .frame(chrome::dialog_frame(theme::current(ctx)))
+                .show(ctx, |ui| {
+                    ui.set_min_width(300.0);
+                    ui.heading("Rename session");
+                    ui.label("Leave the name blank to use the shell title.");
+                    let field = ui.add(
+                        egui::TextEdit::singleline(name)
+                            .hint_text("Session name")
+                            .char_limit(64),
+                    );
+                    if std::mem::take(&mut self.focus_rename) {
+                        field.request_focus();
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let save = ui.button("Save").clicked()
+                            || (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+                        (save, ui.button("Cancel").clicked())
+                    })
+                    .inner
+                });
             if response.inner.0 {
                 let title: String = name.trim().chars().filter(|c| !c.is_control()).collect();
                 self.tabs[self.active].custom_title = (!title.is_empty()).then_some(title);
                 self.rename = None;
-            } else if response.inner.1 || response.should_close() {
+            } else if response.inner.1 || (!just_opened && response.should_close()) {
                 self.rename = None;
             }
         }
@@ -610,44 +606,34 @@ impl TerminalApp {
         if let Some(command) = self.pending_run.clone() {
             let palette = theme::current(ctx);
             let mut decision = None;
-            egui::Area::new(egui::Id::new("confirm run"))
-                .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])
-                .order(egui::Order::Foreground)
+            let response = Modal::new(egui::Id::new("confirm run"))
+                .frame(chrome::dialog_frame(palette).fill(palette.warning_surface))
                 .show(ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(palette.warning_surface)
-                        .stroke(Stroke::new(1.0, palette.border))
-                        .inner_margin(12)
-                        .corner_radius(4)
-                        .show(ui, |ui| {
-                            ui.set_min_width(320.0);
-                            ui.label(
-                                RichText::new(
-                                    self.pending_reason
-                                        .as_deref()
-                                        .unwrap_or("are you sure?"),
-                                )
-                                .font(egui::FontId::monospace(13.0))
-                                .color(palette.foreground),
-                            );
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new(format!("$ {command}"))
-                                    .font(egui::FontId::monospace(13.0))
-                                    .color(palette.foreground),
-                            );
-                            ui.add_space(8.0);
-                            ui.horizontal(|ui| {
-                                if ui.button("Yes, run it").clicked() {
-                                    decision = Some(true);
-                                }
-                                if ui.button("No").clicked()
-                                    || ui.input(|input| input.key_pressed(Key::Escape))
-                                {
-                                    decision = Some(false);
-                                }
-                            });
-                        });
+                    ui.set_min_width(320.0);
+                    ui.heading("Review command");
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(self.pending_reason.as_deref().unwrap_or("are you sure?"))
+                            .font(egui::FontId::monospace(13.0))
+                            .color(palette.foreground),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!("$ {command}"))
+                            .font(egui::FontId::monospace(13.0))
+                            .color(palette.foreground),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Yes, run it").clicked() {
+                            decision = Some(true);
+                        }
+                        if ui.button("No").clicked()
+                            || ui.input(|input| input.key_pressed(Key::Escape))
+                        {
+                            decision = Some(false);
+                        }
+                    });
                 });
             match decision {
                 Some(true) => {
@@ -661,20 +647,26 @@ impl TerminalApp {
                 }
                 None => {}
             }
+            if response.should_close() && decision.is_none() {
+                self.pending_run = None;
+                self.pending_reason = None;
+            }
         }
         if examples.settings {
             self.settings_page = SettingsPage::Ai;
             self.settings_open = true;
         }
         if self.settings_open {
-            let response = Modal::new(egui::Id::new("settings modal")).show(ctx, |ui| {
-                self.settings(ui);
-                ui.add_space(6.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.button("Done").clicked()
-                })
-                .inner
-            });
+            let response = Modal::new(egui::Id::new("settings modal"))
+                .frame(chrome::dialog_frame(theme::current(ctx)))
+                .show(ctx, |ui| {
+                    self.settings(ui);
+                    ui.add_space(6.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.button("Done").clicked()
+                    })
+                    .inner
+                });
             if response.inner || response.should_close() {
                 self.settings_open = false;
             }
@@ -683,88 +675,108 @@ impl TerminalApp {
             let mut chosen = None;
             let mut close = false;
             self.file_search.poll();
-            let _response = Modal::new(egui::Id::new("find path")).show(ctx, |ui| {
-                ui.set_width(480.0);
-                ui.set_min_height(360.0);
-                ui.heading("Find a file or folder");
-                ui.horizontal(|ui| {
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut self.file_search.query)
-                            .hint_text("Name")
-                            .desired_width(330.0),
-                    );
-                    if std::mem::take(&mut self.file_search.focus) {
-                        field.request_focus();
-                    }
-                    let mut kind = self.file_search.kind;
-                    egui::ComboBox::from_id_salt("find kind")
-                        .width(110.0)
-                        .selected_text(kind.label())
-                        .show_ui(ui, |ui| {
-                            for choice in [SearchKind::All, SearchKind::Files, SearchKind::Folders] {
-                                ui.selectable_value(&mut kind, choice, choice.label());
-                            }
-                        });
-                    self.file_search.kind = kind;
-                    self.file_search.sync(ctx);
-                });
-                ui.add_space(6.0);
-                if self.file_search.pending {
-                    ui.spinner();
-                    ui.label("Searching…");
-                } else if self.file_search.query.trim().chars().count() >= 2 {
-                    ui.label(format!("{} found", self.file_search.hits.len()));
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(240.0)
-                    .min_scrolled_height(240.0)
-                    .show(ui, |ui| {
-                        ui.set_min_height(240.0);
-                        if self.file_search.query.trim().chars().count() < 2 {
-                            ui.label("Type at least two letters. ↑ and ↓ move, Enter inserts the path.");
-                        } else if self.file_search.hits.is_empty() && !self.file_search.pending {
-                            ui.label("Nothing matches that name.");
+            let _response = Modal::new(egui::Id::new("find path"))
+                .frame(chrome::dialog_frame(theme::current(ctx)))
+                .show(ctx, |ui| {
+                    ui.set_width((ctx.content_rect().width() - 88.0).clamp(300.0, 520.0));
+                    let dialog_height = (ctx.content_rect().height() - 72.0).clamp(220.0, 480.0);
+                    ui.set_min_height(dialog_height);
+                    ui.heading("Find a file or folder");
+                    ui.horizontal(|ui| {
+                        let field = ui.add(
+                            egui::TextEdit::singleline(&mut self.file_search.query)
+                                .hint_text("Name")
+                                .desired_width(330.0),
+                        );
+                        if std::mem::take(&mut self.file_search.focus) {
+                            field.request_focus();
                         }
-                        let count = self.file_search.hits.len();
-                        if count > 0 {
-                            self.file_search.selected = self.file_search.selected.min(count - 1);
-                        }
-                        for (index, path) in self.file_search.hits.iter().enumerate() {
-                            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-                            let parent = home_path(path.trim_end_matches(name).trim_end_matches(['/', '\\']));
-                            let kind = if std::path::Path::new(path).is_dir() { "Folder" } else { "File" };
-                            let label = if parent.is_empty() {
-                                format!("{name}  ·  {kind}")
-                            } else {
-                                format!("{name}  ·  {kind}\n{parent}")
-                            };
-                            let response = ui.selectable_label(index == self.file_search.selected, label);
-                            response.context_menu(|ui| {
-                                if ui.button("Copy path").clicked() {
-                                    ui.ctx().copy_text(path.clone());
+                        let mut kind = self.file_search.kind;
+                        egui::ComboBox::from_id_salt("find kind")
+                            .width(110.0)
+                            .selected_text(kind.label())
+                            .show_ui(ui, |ui| {
+                                for choice in
+                                    [SearchKind::All, SearchKind::Files, SearchKind::Folders]
+                                {
+                                    ui.selectable_value(&mut kind, choice, choice.label());
                                 }
                             });
-                            if response.hovered() {
-                                self.file_search.selected = index;
-                            }
-                            if response.on_hover_text(path).clicked() {
-                                chosen = Some(path.clone());
-                            }
-                        }
-                        let move_down = ui.input(|input| input.key_pressed(Key::ArrowDown));
-                        let move_up = ui.input(|input| input.key_pressed(Key::ArrowUp));
-                        let accept = ui.input(|input| input.key_pressed(Key::Enter));
-                        if move_down && count > 0 {
-                            self.file_search.selected = (self.file_search.selected + 1).min(count - 1);
-                        } else if move_up && self.file_search.selected > 0 {
-                            self.file_search.selected -= 1;
-                        } else if accept && count > 0 {
-                            chosen = Some(self.file_search.hits[self.file_search.selected].clone());
-                        }
+                        self.file_search.kind = kind;
+                        self.file_search.sync(ctx);
                     });
-                ui.add_space(6.0);
-                close = ui.button("Close").clicked() || ui.input(|input| input.key_pressed(Key::Escape));
-            });
+                    ui.add_space(6.0);
+                    if self.file_search.pending {
+                        ui.spinner();
+                        ui.label("Searching…");
+                    } else if self.file_search.query.trim().chars().count() >= 2 {
+                        ui.label(format!("{} found", self.file_search.hits.len()));
+                    }
+                    let results_height = (dialog_height - 120.0).clamp(90.0, 280.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(results_height)
+                        .min_scrolled_height(results_height)
+                        .show(ui, |ui| {
+                            ui.set_min_height(results_height);
+                            if self.file_search.query.trim().chars().count() < 2 {
+                                ui.label(
+                                "Type at least two letters. ↑ and ↓ move, Enter inserts the path.",
+                            );
+                            } else if self.file_search.hits.is_empty() && !self.file_search.pending
+                            {
+                                ui.label("Nothing matches that name.");
+                            }
+                            let count = self.file_search.hits.len();
+                            if count > 0 {
+                                self.file_search.selected =
+                                    self.file_search.selected.min(count - 1);
+                            }
+                            for (index, path) in self.file_search.hits.iter().enumerate() {
+                                let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                                let parent = home_path(
+                                    path.trim_end_matches(name).trim_end_matches(['/', '\\']),
+                                );
+                                let kind = if std::path::Path::new(path).is_dir() {
+                                    "Folder"
+                                } else {
+                                    "File"
+                                };
+                                let label = if parent.is_empty() {
+                                    format!("{name}  ·  {kind}")
+                                } else {
+                                    format!("{name}  ·  {kind}\n{parent}")
+                                };
+                                let response =
+                                    ui.selectable_label(index == self.file_search.selected, label);
+                                response.context_menu(|ui| {
+                                    if ui.button("Copy path").clicked() {
+                                        ui.ctx().copy_text(path.clone());
+                                    }
+                                });
+                                if response.hovered() {
+                                    self.file_search.selected = index;
+                                }
+                                if response.on_hover_text(path).clicked() {
+                                    chosen = Some(path.clone());
+                                }
+                            }
+                            let move_down = ui.input(|input| input.key_pressed(Key::ArrowDown));
+                            let move_up = ui.input(|input| input.key_pressed(Key::ArrowUp));
+                            let accept = ui.input(|input| input.key_pressed(Key::Enter));
+                            if move_down && count > 0 {
+                                self.file_search.selected =
+                                    (self.file_search.selected + 1).min(count - 1);
+                            } else if move_up && self.file_search.selected > 0 {
+                                self.file_search.selected -= 1;
+                            } else if accept && count > 0 {
+                                chosen =
+                                    Some(self.file_search.hits[self.file_search.selected].clone());
+                            }
+                        });
+                    ui.add_space(6.0);
+                    close = ui.button("Close").clicked()
+                        || ui.input(|input| input.key_pressed(Key::Escape));
+                });
             if let Some(path) = chosen {
                 self.insert_command(shell_quote(&path));
                 self.file_search.open = false;
@@ -773,73 +785,78 @@ impl TerminalApp {
             }
         }
         if self.shortcuts_open {
-            let response = Modal::new(egui::Id::new("shortcuts modal")).show(ctx, |ui| {
-                ui.set_min_width(300.0);
-                ui.heading("Keyboard shortcuts");
-                ui.add_space(8.0);
-                shortcut_list(ui);
-                ui.add_space(10.0);
-                ui.button("Done").clicked()
-            });
+            let response = Modal::new(egui::Id::new("shortcuts modal"))
+                .frame(chrome::dialog_frame(theme::current(ctx)))
+                .show(ctx, |ui| {
+                    ui.set_min_width(300.0);
+                    ui.heading("Keyboard shortcuts");
+                    ui.add_space(8.0);
+                    shortcut_list(ui);
+                    ui.add_space(10.0);
+                    ui.button("Done").clicked()
+                });
             if response.inner || response.should_close() {
                 self.shortcuts_open = false;
             }
         }
         if let Some(text) = &self.read_output {
             let focus_output = std::mem::take(&mut self.focus_output);
-            let response = Modal::new(egui::Id::new("visible output modal")).show(ctx, |ui| {
-                let width = (ctx.content_rect().width() - 48.0).clamp(260.0, 610.0);
-                ui.set_width(width);
-                ui.heading("Visible Terminal Output");
-                ui.add_space(4.0);
-                let height = (ctx.content_rect().height() - 126.0).clamp(60.0, 330.0);
-                egui::ScrollArea::vertical()
-                    .max_height(height)
-                    .show(ui, |ui| {
-                        let mut output = text.as_str();
-                        let field = ui.add(
-                            egui::TextEdit::multiline(&mut output)
-                                .font(egui::TextStyle::Monospace)
-                                .desired_width(width)
-                                .hint_text("No visible output"),
-                        );
-                        field.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::TextEdit,
-                                true,
-                                "Read-only terminal output",
-                            )
+            let response = Modal::new(egui::Id::new("visible output modal"))
+                .frame(chrome::dialog_frame(theme::current(ctx)))
+                .show(ctx, |ui| {
+                    let width = (ctx.content_rect().width() - 48.0).clamp(260.0, 610.0);
+                    ui.set_width(width);
+                    ui.heading("Visible Terminal Output");
+                    ui.add_space(4.0);
+                    let height = (ctx.content_rect().height() - 126.0).clamp(60.0, 330.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(height)
+                        .show(ui, |ui| {
+                            let mut output = text.as_str();
+                            let field = ui.add(
+                                egui::TextEdit::multiline(&mut output)
+                                    .font(egui::TextStyle::Monospace)
+                                    .desired_width(width)
+                                    .hint_text("No visible output"),
+                            );
+                            field.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::TextEdit,
+                                    true,
+                                    "Read-only terminal output",
+                                )
+                            });
+                            if focus_output {
+                                field.request_focus();
+                            }
                         });
-                        if focus_output {
-                            field.request_focus();
+                    ui.add_space(6.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let done = ui.button("Done").clicked();
+                        if ui
+                            .add_enabled(!text.is_empty(), Button::new("Copy Output"))
+                            .clicked()
+                        {
+                            ctx.copy_text(text.clone());
                         }
-                    });
-                ui.add_space(6.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let done = ui.button("Done").clicked();
-                    if ui
-                        .add_enabled(!text.is_empty(), Button::new("Copy Output"))
-                        .clicked()
-                    {
-                        ctx.copy_text(text.clone());
-                    }
-                    done
-                })
-                .inner
-            });
+                        done
+                    })
+                    .inner
+                });
             if response.inner || response.should_close() {
                 self.read_output = None;
             }
         }
         if let Some(text) = &self.paste {
             let pasted = text.clone();
-            self.labs
-                .explain_paste(ctx, &self.ai_preferences, &pasted);
+            self.labs.explain_paste(ctx, &self.ai_preferences, &pasted);
             self.labs.poll_paste();
             let note = self.labs.paste_note.clone();
             let tab = elide(&self.tabs[self.active].display_name(), 26);
             let focus_cancel = std::mem::take(&mut self.focus_cancel);
-            let response = Modal::new(egui::Id::new("paste modal")).show(ctx, |ui| {
+            let response = Modal::new(egui::Id::new("paste modal"))
+                .frame(chrome::dialog_frame(theme::current(ctx)))
+                .show(ctx, |ui| {
                 ui.set_width(360.0);
                 ui.heading(format!("Paste lines into {tab}?"));
                 ui.label("Line breaks can run commands in this shell. Nothing is sent until you press Paste Lines.");
@@ -894,9 +911,9 @@ impl TerminalApp {
             }
         }
         if self.ai_preferences.wizard {
-            let response = Modal::new(egui::Id::new("model wizard")).show(ctx, |ui| {
-                self.ai_preferences.wizard(ui)
-            });
+            let response = Modal::new(egui::Id::new("model wizard"))
+                .frame(chrome::dialog_frame(theme::current(ctx)))
+                .show(ctx, |ui| self.ai_preferences.wizard(ui));
             if response.inner {
                 // Saved from the last step. Persistence happens with the rest of the settings.
             }
@@ -920,19 +937,21 @@ impl TerminalApp {
             let history = self.examples.history.clone();
             let undo = self.last_undo.clone();
             let failure = self.failure.clone();
-            let response = Modal::new(egui::Id::new("labs")).show(ctx, |ui| {
-                ui.set_width((ctx.content_rect().width() - 48.0).clamp(320.0, 560.0));
-                self.labs.show(
-                    ui,
-                    &self.ai_preferences,
-                    &sessions,
-                    &history,
-                    undo.as_deref(),
-                    failure.as_deref(),
-                );
-                ui.add_space(8.0);
-                ui.button("Done").clicked()
-            });
+            let response = Modal::new(egui::Id::new("labs"))
+                .frame(chrome::dialog_frame(theme::current(ctx)))
+                .show(ctx, |ui| {
+                    ui.set_width((ctx.content_rect().width() - 48.0).clamp(320.0, 560.0));
+                    self.labs.show(
+                        ui,
+                        &self.ai_preferences,
+                        &sessions,
+                        &history,
+                        undo.as_deref(),
+                        failure.as_deref(),
+                    );
+                    ui.add_space(8.0);
+                    ui.button("Done").clicked()
+                });
             if response.inner || response.should_close() {
                 self.labs.open = false;
             }
@@ -940,8 +959,12 @@ impl TerminalApp {
     }
 }
 
-fn divide(rect: egui::Rect, side_by_side: bool, ratio: f32) -> (egui::Rect, egui::Rect, egui::Rect) {
-    let gap = 8.0;
+fn divide(
+    rect: egui::Rect,
+    side_by_side: bool,
+    ratio: f32,
+) -> (egui::Rect, egui::Rect, egui::Rect) {
+    let gap = 5.0;
     let ratio = if side_by_side {
         fit_ratio(rect.width(), ratio, 160.0)
     } else {
@@ -951,14 +974,20 @@ fn divide(rect: egui::Rect, side_by_side: bool, ratio: f32) -> (egui::Rect, egui
         let x = rect.left() + rect.width() * ratio;
         (
             rect.with_max_x(x - gap / 2.0),
-            egui::Rect::from_min_max(egui::pos2(x - gap / 2.0, rect.top()), egui::pos2(x + gap / 2.0, rect.bottom())),
+            egui::Rect::from_min_max(
+                egui::pos2(x - gap / 2.0, rect.top()),
+                egui::pos2(x + gap / 2.0, rect.bottom()),
+            ),
             rect.with_min_x(x + gap / 2.0),
         )
     } else {
         let y = rect.top() + rect.height() * ratio;
         (
             rect.with_max_y(y - gap / 2.0),
-            egui::Rect::from_min_max(egui::pos2(rect.left(), y - gap / 2.0), egui::pos2(rect.right(), y + gap / 2.0)),
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left(), y - gap / 2.0),
+                egui::pos2(rect.right(), y + gap / 2.0),
+            ),
             rect.with_min_y(y + gap / 2.0),
         )
     }
@@ -970,7 +999,11 @@ fn ratio_from_pointer(rect: egui::Rect, side_by_side: bool, pointer: egui::Pos2)
     } else {
         (rect.height(), pointer.y - rect.top())
     };
-    fit_ratio(span, offset / span.max(1.0), if side_by_side { 160.0 } else { 120.0 })
+    fit_ratio(
+        span,
+        offset / span.max(1.0),
+        if side_by_side { 160.0 } else { 120.0 },
+    )
 }
 
 fn fit_ratio(span: f32, ratio: f32, min_px: f32) -> f32 {
@@ -1000,7 +1033,11 @@ fn drop_side(rect: egui::Rect, pointer: egui::Pos2) -> DropSide {
     let x = (pointer.x - rect.left()) / rect.width().max(1.0);
     let y = (pointer.y - rect.top()) / rect.height().max(1.0);
     if (x - 0.5).abs() > (y - 0.5).abs() {
-        if x < 0.5 { DropSide::Left } else { DropSide::Right }
+        if x < 0.5 {
+            DropSide::Left
+        } else {
+            DropSide::Right
+        }
     } else if y < 0.5 {
         DropSide::Above
     } else {
@@ -1014,21 +1051,5 @@ fn drop_zone(rect: egui::Rect, side: DropSide) -> egui::Rect {
         DropSide::Right => rect.with_min_x(rect.center().x),
         DropSide::Above => rect.with_max_y(rect.center().y),
         DropSide::Below => rect.with_min_y(rect.center().y),
-    }
-}
-
-fn draw_split(ui: &Ui, center: egui::Pos2, side_by_side: bool, color: egui::Color32) {
-    let painter = ui.painter();
-    let stroke = Stroke::new(1.2, color);
-    painter.rect_stroke(
-        egui::Rect::from_center_size(center, egui::vec2(13.0, 11.0)),
-        1.5,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    if side_by_side {
-        painter.line_segment([center + egui::vec2(0.0, -5.0), center + egui::vec2(0.0, 5.0)], stroke);
-    } else {
-        painter.line_segment([center + egui::vec2(-6.0, 0.0), center + egui::vec2(6.0, 0.0)], stroke);
     }
 }

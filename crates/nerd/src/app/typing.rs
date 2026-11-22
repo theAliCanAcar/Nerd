@@ -164,7 +164,9 @@ impl TerminalInput<'_> {
                         *self.selecting = false;
                     } else if !pressed {
                         let click = *self.selecting
-                            && self.selection.is_some_and(|selection| selection.anchor == selection.end)
+                            && self
+                                .selection
+                                .is_some_and(|selection| selection.anchor == selection.end)
                             && matches!(button, MouseButton::Left);
                         *self.mouse_button = None;
                         *self.selecting = false;
@@ -173,14 +175,19 @@ impl TerminalInput<'_> {
                             self.move_caret(cell);
                         }
                     } else if matches!(button, MouseButton::Left) {
-                        let triple = ctx.input(|i| i.pointer.button_triple_clicked(PointerButton::Primary));
-                        let double = ctx.input(|i| i.pointer.button_double_clicked(PointerButton::Primary));
+                        let triple =
+                            ctx.input(|i| i.pointer.button_triple_clicked(PointerButton::Primary));
+                        let double =
+                            ctx.input(|i| i.pointer.button_double_clicked(PointerButton::Primary));
                         *self.selection = Some(if triple {
                             grid::line_selection(snapshot, cell.0)
                         } else if double {
                             grid::word_selection(snapshot, cell)
                         } else {
-                            Selection { anchor: cell, end: cell }
+                            Selection {
+                                anchor: cell,
+                                end: cell,
+                            }
                         });
                         *self.selecting = !triple && !double;
                     }

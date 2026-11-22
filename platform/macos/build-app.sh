@@ -17,12 +17,12 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 profile="debug"
-release_flag=()
+args=(--locked --package nerd --target-dir target)
 if [[ "${1:-}" == "--release" ]]; then
     profile="release"
-    release_flag=(--release)
+    args+=(--release)
 fi
-cargo build --locked --package nerd --target-dir target "${release_flag[@]}"
+cargo build "${args[@]}"
 
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT

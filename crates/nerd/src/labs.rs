@@ -7,12 +7,24 @@ use crate::ai::{self, Preferences};
 use crate::theme;
 
 pub fn output_diff(left: &str, right: &str) -> String {
-    let right_lines: HashSet<&str> = right.lines().filter(|line| !line.trim().is_empty()).collect();
-    let left_lines: HashSet<&str> = left.lines().filter(|line| !line.trim().is_empty()).collect();
+    let right_lines: HashSet<&str> = right
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let left_lines: HashSet<&str> = left
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
     let mut report = String::from("Lines only in the first session:\n");
-    push_unique(&mut report, left.lines().filter(|line| !right_lines.contains(line)));
+    push_unique(
+        &mut report,
+        left.lines().filter(|line| !right_lines.contains(line)),
+    );
     report.push_str("\nLines only in the second session:\n");
-    push_unique(&mut report, right.lines().filter(|line| !left_lines.contains(line)));
+    push_unique(
+        &mut report,
+        right.lines().filter(|line| !left_lines.contains(line)),
+    );
     report
 }
 
@@ -41,7 +53,14 @@ pub fn handoff(history: &[(String, String)], output: &str) -> String {
         note.push_str(&format!("- {words} → {command}\n"));
     }
     note.push_str("\n## Recent output\n```\n");
-    let tail: String = output.chars().rev().take(1200).collect::<String>().chars().rev().collect();
+    let tail: String = output
+        .chars()
+        .rev()
+        .take(1200)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
     note.push_str(tail.trim());
     note.push_str("\n```\n\n## Next step\nContinue from the current prompt. Nerd did not change files while writing this note.\n");
     note
@@ -86,7 +105,9 @@ impl Labs {
         failure: Option<&str>,
     ) {
         ui.heading("Tools");
-        ui.label("These tools read the current terminal. They do not run commands or change files.");
+        ui.label(
+            "These tools read the current terminal. They do not run commands or change files.",
+        );
         ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
             section(ui, "Plain-language history");
             if history.is_empty() {
@@ -155,7 +176,9 @@ impl Labs {
             return;
         }
         let Some(route) = preferences.route() else {
-            self.paste_note = Some("Each line is shown below and is not sent until you press Paste Lines.".into());
+            self.paste_note = Some(
+                "Each line is shown below and is not sent until you press Paste Lines.".into(),
+            );
             return;
         };
         let prompt = format!(
@@ -185,12 +208,17 @@ fn section(ui: &mut Ui, title: &str) {
 }
 
 fn pick(ui: &mut Ui, id: &str, selected: &mut usize, sessions: &[(String, String)]) {
-    let label = sessions.get(*selected).map(|(name, _)| name.as_str()).unwrap_or("Session");
-    egui::ComboBox::from_id_salt(id).selected_text(label).show_ui(ui, |ui| {
-        for (index, (name, _)) in sessions.iter().enumerate() {
-            ui.selectable_value(selected, index, name);
-        }
-    });
+    let label = sessions
+        .get(*selected)
+        .map(|(name, _)| name.as_str())
+        .unwrap_or("Session");
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(label)
+        .show_ui(ui, |ui| {
+            for (index, (name, _)) in sessions.iter().enumerate() {
+                ui.selectable_value(selected, index, name);
+            }
+        });
 }
 
 fn poll_text(job: &mut Option<Receiver<Result<String, String>>>, slot: &mut Option<String>) {
@@ -205,12 +233,18 @@ fn poll_text(job: &mut Option<Receiver<Result<String, String>>>, slot: &mut Opti
     }
 }
 
-fn spawn_model(ctx: &Context, route: ai::Route, prompt: String) -> Receiver<Result<String, String>> {
+fn spawn_model(
+    ctx: &Context,
+    route: ai::Route,
+    prompt: String,
+) -> Receiver<Result<String, String>> {
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
-    let _ = std::thread::Builder::new().name("nerd-labs".into()).spawn(move || {
-        let _ = tx.send(ai::request(&route, &prompt));
-        ctx.request_repaint();
-    });
+    let _ = std::thread::Builder::new()
+        .name("nerd-labs".into())
+        .spawn(move || {
+            let _ = tx.send(ai::request(&route, &prompt));
+            ctx.request_repaint();
+        });
     rx
 }

@@ -1,5 +1,5 @@
-use nerd_terminal::{Cell, Color, CursorShape, Snapshot};
 use eframe::egui::{self, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
+use nerd_terminal::{Cell, Color, CursorShape, Snapshot};
 use std::ops::RangeInclusive;
 
 use crate::theme::Palette;
@@ -145,34 +145,21 @@ pub fn paint(
 pub fn agent_rect(grid: &Geometry, cursor: (usize, usize)) -> Rect {
     let origin = grid.rect.min
         + egui::vec2(
-            (cursor.1 as f32 + 1.0) * grid.width + 6.0,
+            (cursor.1 as f32 + 1.0) * grid.width + 12.0,
             cursor.0 as f32 * grid.height,
         );
-    Rect::from_min_size(origin, egui::vec2(34.0, grid.height.max(14.0)))
+    Rect::from_min_size(origin, egui::vec2(34.0, grid.height.max(18.0)))
 }
 
-pub fn paint_agent(painter: &Painter, rect: Rect, color: Color32, time: f64) {
-    let mid_y = rect.center().y;
-    for index in 0..3 {
-        let phase = time * 4.2 + index as f64 * 0.85;
-        let pulse = 0.45 + 0.55 * ((phase.sin() * 0.5) + 0.5);
-        let center = Pos2::new(rect.left() + 6.0 + index as f32 * 10.0, mid_y);
-        star(painter, center, 3.2 + pulse as f32, color.gamma_multiply(pulse as f32));
-    }
-}
-
-fn star(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
-    let mut points = Vec::with_capacity(10);
-    for step in 0..10 {
-        let arm = if step % 2 == 0 { radius } else { radius * 0.42 };
-        let angle = (step as f32) * (std::f32::consts::PI / 5.0) - std::f32::consts::FRAC_PI_2;
-        points.push(center + egui::vec2(angle.cos() * arm, angle.sin() * arm));
-    }
-    painter.add(egui::Shape::convex_polygon(
-        points,
-        color,
-        Stroke::NONE,
-    ));
+pub fn paint_agent(painter: &Painter, rect: Rect, color: Color32, background: Color32) {
+    painter.rect_filled(rect, 6.0, background);
+    painter.rect_stroke(
+        rect,
+        6.0,
+        Stroke::new(1.0, color.gamma_multiply(0.55)),
+        StrokeKind::Inside,
+    );
+    crate::chrome::draw_glasses(painter, rect.center(), 0.55, color);
 }
 
 pub fn plain_text(snapshot: &Snapshot) -> String {
@@ -265,7 +252,10 @@ pub fn word_selection(snapshot: &Snapshot, (row, col): CellPosition) -> Selectio
     while right + 1 < cols && is_word(cell_char(snapshot, row, right + 1)) == start_word {
         right += 1;
     }
-    Selection { anchor: (row, left), end: (row, right) }
+    Selection {
+        anchor: (row, left),
+        end: (row, right),
+    }
 }
 
 pub fn line_selection(snapshot: &Snapshot, row: usize) -> Selection {
@@ -276,13 +266,19 @@ pub fn line_selection(snapshot: &Snapshot, row: usize) -> Selection {
             end = col;
         }
     }
-    Selection { anchor: (row, 0), end: (row, end) }
+    Selection {
+        anchor: (row, 0),
+        end: (row, end),
+    }
 }
 
 pub fn screen_selection(snapshot: &Snapshot) -> Selection {
     Selection {
         anchor: (0, 0),
-        end: (snapshot.rows.saturating_sub(1), snapshot.cols.saturating_sub(1)),
+        end: (
+            snapshot.rows.saturating_sub(1),
+            snapshot.cols.saturating_sub(1),
+        ),
     }
 }
 

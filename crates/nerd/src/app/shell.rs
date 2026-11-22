@@ -2,59 +2,360 @@ use super::widgets::*;
 use super::*;
 
 impl TerminalApp {
+    pub(super) fn idle_tip(&mut self, ctx: &Context, palette: &Palette, eligible: bool) {
+        const UNIX_TIPS: [(&str, &str); 10] = [
+            ("pwd", "See the folder you are working in."),
+            ("ls -la", "List files, including hidden ones."),
+            (
+                "git status --short",
+                "See which project files have changed.",
+            ),
+            ("git branch --show-current", "Check the current Git branch."),
+            ("git log -5 --oneline", "Review the five latest commits."),
+            ("df -h", "Check available disk space."),
+            ("whoami", "See which account is running this shell."),
+            ("date", "Check the system date and time."),
+            (
+                "find . -maxdepth 2 -type f | head -20",
+                "Preview files near the current folder.",
+            ),
+            ("du -sh .", "Check the current folder's total size."),
+        ];
+        const WINDOWS_TIPS: [(&str, &str); 10] = [
+            ("Get-Location", "See the folder you are working in."),
+            ("Get-ChildItem -Force", "List files, including hidden ones."),
+            (
+                "git status --short",
+                "See which project files have changed.",
+            ),
+            ("git branch --show-current", "Check the current Git branch."),
+            ("git log -5 --oneline", "Review the five latest commits."),
+            (
+                "Get-PSDrive -PSProvider FileSystem",
+                "Check available disk space.",
+            ),
+            (
+                "$PSVersionTable.PSVersion",
+                "Check your PowerShell version.",
+            ),
+            ("Get-Date", "Check the system date and time."),
+            (
+                "Get-ChildItem -File | Measure-Object",
+                "Count files in the current folder.",
+            ),
+            (
+                "Get-ChildItem -Directory | Select-Object Name",
+                "List the folders here.",
+            ),
+        ];
+
+        self.idle_tip_rect = None;
+        if !eligible {
+            self.idle_tip_started = None;
+            return;
+        }
+
+        let now = ctx.input(|input| input.time);
+        if self.idle_tip_added_until.is_some_and(|until| now >= until) {
+            self.idle_tip_added_until = None;
+            self.idle_tip_started = None;
+            self.last_activity = now;
+        }
+        let idle_for = now - self.last_activity;
+        let showing_added = self.idle_tip_added_until.is_some_and(|until| now < until);
+        if idle_for < IDLE_TIP_DELAY && !showing_added {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                (IDLE_TIP_DELAY - idle_for).max(0.1),
+            ));
+            self.idle_tip_started = None;
+            return;
+        }
+
+        let started = *self
+            .idle_tip_started
+            .get_or_insert(self.last_activity + IDLE_TIP_DELAY);
+        let tips = if cfg!(windows) {
+            &WINDOWS_TIPS
+        } else {
+            &UNIX_TIPS
+        };
+        let (command, description) = tips[self.idle_tip_index % tips.len()];
+        let typing_duration = command.chars().count() as f64 * 0.035;
+        let entrance_duration = 0.22;
+        let hold_duration = 3.5;
+        let fade_duration = 0.25;
+        let elapsed = now - started;
+        if elapsed >= typing_duration + hold_duration + fade_duration {
+            self.idle_tip_index = (self.idle_tip_index + 1) % tips.len();
+            self.idle_tip_started = Some(now);
+            ctx.request_repaint_after(std::time::Duration::from_millis(35));
+            return;
+        }
+
+        let visible_chars = ((elapsed / 0.035).floor() as usize).min(command.chars().count());
+        let prefix: String = command.chars().take(visible_chars).collect();
+        let exit_alpha = if elapsed > typing_duration + hold_duration {
+            (1.0 - (elapsed - typing_duration - hold_duration) / fade_duration) as f32
+        } else {
+            1.0
+        };
+        let alpha = exit_alpha
+            .min((elapsed / entrance_duration) as f32)
+            .clamp(0.0, 1.0);
+        let command_line = if visible_chars < command.chars().count() {
+            format!("{prefix}▍")
+        } else {
+            prefix
+        };
+        let index = self.idle_tip_index % tips.len() + 1;
+        let width = (ctx.content_rect().width() - 48.0).clamp(250.0, 350.0);
+        let mut add_to_line = false;
+
+        let response = egui::Area::new(egui::Id::new("idle command tip"))
+            .anchor(
+                egui::Align2::RIGHT_BOTTOM,
+                [-18.0, -54.0 - (1.0 - alpha) * 8.0],
+            )
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(palette.chrome.gamma_multiply(alpha))
+                    .stroke(Stroke::new(1.0, palette.border.gamma_multiply(alpha)))
+                    .inner_margin(Margin::symmetric(14, 11))
+                    .corner_radius(12)
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        ui.horizontal(|ui| {
+                            let (mark, _) =
+                                ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::hover());
+                            ui.painter().rect_filled(
+                                mark,
+                                8.0,
+                                palette.accent_surface.gamma_multiply(alpha),
+                            );
+                            chrome::draw_glasses(
+                                ui.painter(),
+                                mark.center(),
+                                0.48,
+                                palette.accent.gamma_multiply(alpha),
+                            );
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("SAFE COMMAND TIP")
+                                            .size(9.0)
+                                            .strong()
+                                            .color(palette.muted.gamma_multiply(alpha)),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            RichText::new(format!("{index:02} / 10"))
+                                                .size(9.0)
+                                                .color(palette.muted.gamma_multiply(alpha)),
+                                        );
+                                    });
+                                });
+                                ui.label(
+                                    RichText::new(command_line)
+                                        .font(egui::FontId::monospace(13.0))
+                                        .color(palette.foreground.gamma_multiply(alpha)),
+                                );
+                            });
+                        });
+                        ui.add_space(5.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(description)
+                                    .size(11.0)
+                                    .color(palette.muted.gamma_multiply(alpha)),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                add_to_line = ui
+                                    .add_enabled(
+                                        !showing_added,
+                                        Button::new(if showing_added {
+                                            "Added"
+                                        } else {
+                                            "Add to line"
+                                        }),
+                                    )
+                                    .clicked();
+                            });
+                        });
+                        ui.label(
+                            RichText::new("Adds to the prompt only · press Enter when ready")
+                                .size(9.0)
+                                .color(palette.muted.gamma_multiply(alpha)),
+                        );
+                    });
+            });
+        self.idle_tip_rect = Some(response.response.rect);
+        if response.response.hovered() && elapsed >= typing_duration {
+            // Keep the current tip available while the user moves to its action.
+            self.idle_tip_started = Some(now - typing_duration);
+        }
+        if add_to_line {
+            if let Some(tab) = self.tabs.get_mut(self.active) {
+                if let Some(session) = &tab.session {
+                    match session.paste(command) {
+                        Ok(()) => {
+                            self.last_activity = now;
+                            self.idle_tip_started = Some(now - typing_duration);
+                            self.idle_tip_added_until = Some(now + 1.0);
+                        }
+                        Err(error) => {
+                            tab.error =
+                                Some(format!("Could not add the command to the line: {error:#}"));
+                        }
+                    }
+                }
+            }
+        }
+
+        let next_frame = if elapsed < typing_duration {
+            35
+        } else if elapsed < typing_duration + hold_duration {
+            ((typing_duration + hold_duration - elapsed) * 1000.0).max(35.0) as u64
+        } else {
+            35
+        };
+        ctx.request_repaint_after(std::time::Duration::from_millis(next_frame));
+    }
+
     pub(super) fn sidebar(&mut self, ctx: &Context, palette: &Palette) {
         let reveal_session = std::mem::take(&mut self.reveal_session);
         let mut activate = None;
         let mut close = None;
+        let mut rename = None;
         egui::SidePanel::left("sessions sidebar")
             .exact_width(SIDEBAR_WIDTH)
             .resizable(false)
-            .frame(Frame::new().fill(palette.sidebar).inner_margin(13))
+            .frame(Frame::new().fill(palette.sidebar).inner_margin(16))
             .show(ctx, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    let (mark, _) = ui.allocate_exact_size(egui::vec2(29.0, 29.0), Sense::hover());
-                    ui.painter().rect_filled(mark, 4, palette.accent_surface);
-                    chrome::draw_glasses(ui.painter(), mark.center(), 0.85, palette.accent);
-                    ui.label(RichText::new("Nerd").font(theme::emphasis(22.0)));
+                    let (mark, response) =
+                        ui.allocate_exact_size(egui::vec2(42.0, 42.0), Sense::hover());
+                    let hover = ui.ctx().animate_bool_with_time(
+                        response.id.with("sidebar brand hover"),
+                        response.hovered(),
+                        0.2,
+                    );
+                    let logo_rect = mark.translate(egui::vec2(0.0, -hover * 1.0));
+                    ui.painter().rect_filled(
+                        logo_rect,
+                        12.0,
+                        palette
+                            .accent_surface
+                            .lerp_to_gamma(palette.selection, hover * 0.3),
+                    );
+                    ui.painter().rect_stroke(
+                        logo_rect,
+                        12.0,
+                        Stroke::new(1.0, palette.accent.gamma_multiply(0.35 + hover * 0.45)),
+                        egui::StrokeKind::Inside,
+                    );
+                    chrome::draw_glasses(
+                        ui.painter(),
+                        logo_rect.center(),
+                        1.0 + hover * 0.08,
+                        palette.accent,
+                    );
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Nerd").font(theme::emphasis(18.0)));
+                        ui.label(
+                            RichText::new("TERMINAL STUDIO")
+                                .size(9.0)
+                                .color(palette.muted),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let credit = ui.add(
+                            egui::Label::new(
+                                RichText::new("by crawn.ai").size(11.0).color(palette.muted),
+                            )
+                            .sense(Sense::click()),
+                        );
+                        if credit.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if credit.clicked() {
+                            crate::ai::open_link("https://crawn.ai");
+                        }
+                    });
                 });
-                ui.add_space(17.0);
-                let new = ui
-                    .scope(|ui| {
-                        ui.visuals_mut().override_text_color = Some(palette.accent);
-                        ui.add_sized(
-                            [ui.available_width(), 36.0],
-                            Button::new(RichText::new("New session").strong())
-                                .corner_radius(4)
-                                .fill(palette.accent_surface)
-                                .stroke(Stroke::new(
-                                    1.0,
-                                    palette.border.lerp_to_gamma(palette.accent, 0.25),
-                                )),
-                        )
-                    })
-                    .inner;
+                ui.add_space(24.0);
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), Sense::click());
+                ui.painter().rect(
+                    rect,
+                    11.0,
+                    palette.action,
+                    Stroke::new(1.0, palette.action),
+                    egui::StrokeKind::Inside,
+                );
                 chrome::draw_icon(
                     ui,
-                    egui::pos2(new.rect.left() + 19.0, new.rect.center().y),
+                    rect.left_center() + egui::vec2(16.0, 0.0),
                     Icon::Plus,
-                    palette.accent,
+                    palette.action_text,
                 );
-                if new.on_hover_text(shortcut("⌘T", "Ctrl+Shift+T")).clicked() {
+                ui.painter().text(
+                    rect.left_center() + egui::vec2(28.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    "New session",
+                    theme::emphasis(14.0),
+                    palette.action_text,
+                );
+                if response
+                    .on_hover_text(shortcut("⌘T", "Ctrl+Shift+T"))
+                    .clicked()
+                {
                     self.new_tab(ctx);
                 }
-                ui.add_space(17.0);
+                ui.add_space(25.0);
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Sessions")
-                            .size(12.0)
+                            .size(10.0)
                             .strong()
                             .color(palette.muted),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let label = if self.tabbed { "Split" } else { "Tabs" };
-                        if ui
-                            .small_button(label)
+                        let label = if self.tabbed {
+                            "Side by side"
+                        } else {
+                            "One shell"
+                        };
+                        let (rect, response) =
+                            ui.allocate_exact_size(egui::vec2(112.0, 28.0), Sense::click());
+                        let hovered = response.hovered();
+                        if hovered {
+                            ui.painter().rect_filled(rect, 8.0, palette.accent_surface);
+                        }
+                        let color = if hovered {
+                            palette.accent
+                        } else {
+                            palette.foreground
+                        };
+                        chrome::draw_icon(
+                            ui,
+                            rect.left_center() + egui::vec2(14.0, 0.0),
+                            if self.tabbed {
+                                Icon::SplitRight
+                            } else {
+                                Icon::Terminal
+                            },
+                            color,
+                        );
+                        ui.painter().text(
+                            rect.left_center() + egui::vec2(26.0, 0.0),
+                            egui::Align2::LEFT_CENTER,
+                            label,
+                            egui::FontId::proportional(12.0),
+                            color,
+                        );
+                        if response
                             .on_hover_text(if self.tabbed {
                                 "Show several shells at once"
                             } else {
@@ -66,14 +367,6 @@ impl TerminalApp {
                         }
                     });
                 });
-                if self.host.is_some() {
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new("Closing the window leaves these shells running.")
-                            .size(11.0)
-                            .color(palette.muted),
-                    );
-                }
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
                     .id_salt("session rows")
@@ -84,7 +377,7 @@ impl TerminalApp {
                             let title = tab.display_name();
                             ui.push_id(tab.id, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    ui.spacing_mut().item_spacing.x = 4.0;
                                     let item = chrome::control(
                                         ui,
                                         palette,
@@ -92,7 +385,10 @@ impl TerminalApp {
                                         Icon::Terminal,
                                         &title,
                                         Some(active),
-                                    );
+                                    )
+                                    .on_hover_text(format!(
+                                        "{title}\nDouble-click or right-click to rename"
+                                    ));
                                     if active && reveal_session {
                                         item.scroll_to_me_animation(
                                             None,
@@ -102,6 +398,15 @@ impl TerminalApp {
                                     if item.clicked() {
                                         activate = Some(index);
                                     }
+                                    if item.double_clicked() {
+                                        rename = Some(index);
+                                    }
+                                    item.context_menu(|ui| {
+                                        if ui.button("Rename session…").clicked() {
+                                            rename = Some(index);
+                                            ui.close();
+                                        }
+                                    });
                                     if chrome::control(
                                         ui,
                                         palette,
@@ -119,7 +424,12 @@ impl TerminalApp {
                         }
                     });
             });
-        if let Some(index) = close {
+        if let Some(index) = rename {
+            self.activate(index);
+            self.rename = Some(self.tabs[index].display_name());
+            self.focus_rename = true;
+            self.rename_opened_this_frame = true;
+        } else if let Some(index) = close {
             self.close_tab(ctx, index);
         } else if let Some(index) = activate {
             self.activate(index);
@@ -128,70 +438,16 @@ impl TerminalApp {
         }
     }
 
-    pub(super) fn workspace_header(&mut self, ctx: &Context, palette: &Palette) {
-        egui::TopBottomPanel::top("workspace header")
-            .frame(chrome_frame(palette, Margin::symmetric(16, 8)))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        self.toolbar_actions(ui, palette);
-                        ui.separator();
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let title = self.tabs[self.active].display_name();
-                            let (icon, _) =
-                                ui.allocate_exact_size(egui::vec2(31.0, 31.0), Sense::hover());
-                            ui.painter().rect_filled(icon, 4, palette.accent_surface);
-                            chrome::draw_icon(ui, icon.center(), Icon::Terminal, palette.accent);
-                            ui.add(
-                                egui::Label::new(RichText::new(&title).font(theme::emphasis(16.0)))
-                                    .truncate(),
-                            )
-                            .on_hover_text(title);
-                        });
-                    });
-                });
-            });
-    }
-
     pub(super) fn toolbar_actions(&mut self, ui: &mut Ui, palette: &Palette) {
-        let compact = ui.ctx().content_rect().width() < 560.0;
-        if chrome::control(ui, palette, 34.0, Icon::Output, "Tools", None).clicked() {
-            self.labs.open = true;
-        }
-        if chrome::control(ui, palette, 34.0, Icon::Settings, "Settings", None).clicked() {
-            self.action(ui.ctx(), Action::Settings);
-        }
-        if chrome::control(ui, palette, 34.0, Icon::Commands, "Command Palette", None)
-            .on_hover_text(shortcut("⇧⌘P", "Ctrl+Shift+P"))
-            .clicked()
-        {
-            self.action(ui.ctx(), Action::CommandPalette);
-        }
-        if chrome::control(
+        if chrome::mark(
             ui,
             palette,
-            if compact { 34.0 } else { 78.0 },
-            Icon::Ai,
-            "Ask AI",
-            None,
+            Icon::Settings,
+            shortcut("Settings  ⌘,", "Settings  Ctrl+,"),
         )
         .clicked()
         {
-            self.action(ui.ctx(), Action::AskAi);
-        }
-        let find = chrome::control(
-            ui,
-            palette,
-            if compact { 34.0 } else { 72.0 },
-            Icon::Find,
-            "Find",
-            None,
-        );
-        if std::mem::take(&mut self.focus_toolbar) {
-            find.request_focus();
-        }
-        if find.clicked() {
-            self.action(ui.ctx(), Action::Search);
+            self.action(ui.ctx(), Action::Settings);
         }
         if ui.ctx().content_rect().width() >= SIDEBAR_MIN_WINDOW {
             let title = if self.sidebar_visible {
@@ -199,128 +455,42 @@ impl TerminalApp {
             } else {
                 "Show Sidebar"
             };
-            if chrome::control(ui, palette, 34.0, Icon::Sidebar, title, None).clicked() {
+            if chrome::mark(ui, palette, Icon::Sidebar, title).clicked() {
                 self.action(ui.ctx(), Action::ToggleSidebar);
             }
         }
     }
 
     pub(super) fn toolbar(&mut self, ctx: &Context, palette: &Palette) {
-        let mut activate = None;
-        let mut close = None;
         let mut add = false;
-        egui::TopBottomPanel::top("tab bar")
-            .frame(chrome_frame(palette, Margin::symmetric(12, 5)))
+        egui::TopBottomPanel::top("workspace toolbar")
+            .frame(chrome_frame(palette, Margin::symmetric(16, 8)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.set_height(32.0);
+                    ui.set_height(44.0);
+                    let active = &self.tabs[self.active];
+                    let (icon, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), Sense::hover());
+                    chrome::draw_icon(ui, icon.center(), Icon::Terminal, palette.accent);
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(active.display_name()).font(theme::emphasis(14.0)));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         self.toolbar_actions(ui, palette);
-                        ui.separator();
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let visible_width = ui.available_width() - 36.0;
-                            let tab_width = 105.0;
-                            let overflow = self.tabs.len() as f32 * tab_width > visible_width;
-                            let room = visible_width - if overflow { 58.0 } else { 0.0 };
-                            let visible = ((room / tab_width) as usize).clamp(1, self.tabs.len());
-                            let first = self.active.saturating_sub(visible - 1);
-                            for (index, tab) in
-                                self.tabs.iter().enumerate().skip(first).take(visible)
-                            {
-                                let active = index == self.active;
-                                let title = tab.display_name();
-                                let fill = if active {
-                                    palette.accent_surface
-                                } else {
-                                    palette.chrome
-                                };
-                                ui.push_id(tab.id, |ui| {
-                                    Frame::new()
-                                        .fill(fill)
-                                        .corner_radius(6)
-                                        .inner_margin(Margin::symmetric(3, 0))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 2.0;
-                                                let label = RichText::new(&title);
-                                                let label = if active {
-                                                    label
-                                                        .font(theme::emphasis(13.0))
-                                                        .color(palette.accent)
-                                                } else {
-                                                    label
-                                                };
-                                                let response = ui
-                                                    .add_sized(
-                                                        [61.0, 30.0],
-                                                        Button::new(label)
-                                                            .truncate()
-                                                            .frame_when_inactive(false),
-                                                    )
-                                                    .on_hover_text(&title);
-                                                response.widget_info(|| {
-                                                    egui::WidgetInfo::selected(
-                                                        egui::WidgetType::SelectableLabel,
-                                                        true,
-                                                        active,
-                                                        &title,
-                                                    )
-                                                });
-                                                if response.clicked() {
-                                                    activate = Some(index);
-                                                }
-                                                if icon_button(
-                                                    ui,
-                                                    "×",
-                                                    &format!("Close {title}"),
-                                                    true,
-                                                )
-                                                .clicked()
-                                                {
-                                                    close = Some(index);
-                                                }
-                                            });
-                                        });
-                                });
-                            }
-                            if overflow {
-                                ui.menu_button("Tabs", |ui| {
-                                    egui::ScrollArea::vertical()
-                                        .max_height(220.0)
-                                        .show(ui, |ui| {
-                                            for (index, tab) in self.tabs.iter().enumerate() {
-                                                let title = tab.display_name();
-                                                if ui
-                                                    .selectable_label(
-                                                        index == self.active,
-                                                        elide(&title, 42),
-                                                    )
-                                                    .on_hover_text(&title)
-                                                    .clicked()
-                                                {
-                                                    activate = Some(index);
-                                                    ui.close();
-                                                }
-                                            }
-                                        });
-                                })
-                                .response
-                                .on_hover_text("Switch to any open tab");
-                            }
-                            add = icon_button(ui, "+", "New Tab", true)
-                                .on_hover_text(shortcut("New Tab · ⌘T", "New Tab · Ctrl+Shift+T"))
-                                .clicked();
-                        });
+                        if !self.sidebar_visible
+                            || ui.ctx().content_rect().width() < SIDEBAR_MIN_WINDOW
+                        {
+                            ui.separator();
+                            add = chrome::mark(
+                                ui,
+                                palette,
+                                Icon::Plus,
+                                shortcut("New session  ⌘T", "New session  Ctrl+Shift+T"),
+                            )
+                            .clicked();
+                        }
                     });
                 });
             });
-        if let Some(index) = close {
-            self.close_tab(ctx, index);
-        } else if let Some(index) = activate {
-            self.activate(index);
-            self.toolbar_focused = false;
-            self.search = None;
-        } else if add {
+        if add {
             self.new_tab(ctx);
         }
     }
@@ -381,7 +551,7 @@ impl TerminalApp {
                 }
                 SettingsPage::Ai => {
                     setting_title(ui, "Model", "A local runner or an API key from a provider.");
-                    if ui.checkbox(&mut self.ai_preferences.enabled, "Enable Ask AI").changed() && !self.ai_preferences.enabled {
+                    if ui.checkbox(&mut self.ai_preferences.enabled, "Enable Ask Nerd!").changed() && !self.ai_preferences.enabled {
                         self.assistant.discard();
                     }
                     ui.add_space(9.0);
@@ -392,32 +562,6 @@ impl TerminalApp {
                 SettingsPage::Shortcuts => shortcut_list(ui),
             }
         });
-    }
-
-    pub(super) fn shortcut_bar(&mut self, ctx: &Context, palette: &Palette) {
-        egui::TopBottomPanel::bottom("shortcut bar")
-            .exact_height(36.0)
-            .frame(chrome_frame(palette, Margin::symmetric(10, 4)))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.add_space(4.0);
-                    for (label, keys, action) in [
-                        ("Ask AI", shortcut("Shift+Space", "Shift+Space"), Action::AskAi),
-                        ("Find file", shortcut("⇧⌘Space", "Ctrl+Shift+Space"), Action::FindPath),
-                        ("Commands", shortcut("⇧⌘P", "Ctrl+Shift+P"), Action::CommandPalette),
-                        ("Settings", shortcut("⌘,", "Ctrl+,"), Action::Settings),
-                    ] {
-                        let button = egui::Button::new(
-                            RichText::new(format!("{label}  {keys}")).size(12.0),
-                        )
-                        .min_size(egui::vec2(0.0, 26.0));
-                        if ui.add(button).clicked() {
-                            self.action(ctx, action);
-                        }
-                    }
-                });
-            });
     }
 
     pub(super) fn search_bar(&mut self, ctx: &Context, palette: &Palette) {
@@ -480,7 +624,7 @@ impl TerminalApp {
                         };
                         field.request_focus();
                     }
-                    close = icon_button(ui, "×", "Close Find", true).clicked()
+                    close = chrome::mark(ui, palette, Icon::Close, "Close Find").clicked()
                         || ui.input(|i| i.key_pressed(Key::Escape));
                 });
             });
@@ -500,4 +644,149 @@ impl TerminalApp {
             self.search = None;
         }
     }
+
+    pub(super) fn shortcut_bar(&mut self, ctx: &Context, palette: &Palette) {
+        egui::TopBottomPanel::bottom("shortcut bar")
+            .exact_height(46.0)
+            .frame(chrome_frame(palette, Margin::symmetric(14, 6)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.add_space(16.0);
+                    for (icon, label, keys, action) in [
+                        (
+                            Icon::Nerd,
+                            "Ask Nerd!",
+                            shortcut("Shift+Space", "Shift+Space"),
+                            Action::AskAi,
+                        ),
+                        (
+                            Icon::Search,
+                            "Find file",
+                            shortcut("⇧⌘Space", "Ctrl+Shift+Space"),
+                            Action::FindPath,
+                        ),
+                        (
+                            Icon::Command,
+                            "Commands",
+                            shortcut("⇧⌘P", "Ctrl+Shift+P"),
+                            Action::CommandPalette,
+                        ),
+                        (
+                            Icon::Settings,
+                            "Settings",
+                            shortcut("⌘,", "Ctrl+,"),
+                            Action::Settings,
+                        ),
+                    ] {
+                        if shortcut_chip(ui, palette, icon, label, keys) {
+                            self.action(ctx, action);
+                        }
+                    }
+                });
+            });
+    }
+}
+
+fn shortcut_chip(ui: &mut Ui, palette: &Palette, icon: Icon, label: &str, keys: &str) -> bool {
+    if matches!(icon, Icon::Nerd) {
+        let label_size = ui.painter().layout_no_wrap(
+            label.to_owned(),
+            theme::emphasis(13.0),
+            palette.foreground,
+        );
+        let key_size = ui.painter().layout_no_wrap(
+            keys.to_owned(),
+            egui::FontId::proportional(10.0),
+            palette.muted,
+        );
+        let width = (40.0 + label_size.size().x + key_size.size().x + 18.0).max(164.0);
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 34.0), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        let hover = ui.ctx().animate_bool_with_time(
+            response.id.with("ask nerd hover"),
+            response.hovered() || response.has_focus(),
+            0.18,
+        );
+        let visual_rect = rect.translate(egui::vec2(0.0, -hover * 1.2));
+        let fill_mix = 0.45 + hover * 0.45;
+        ui.painter().rect_filled(
+            visual_rect,
+            10.0,
+            palette
+                .chrome
+                .lerp_to_gamma(palette.accent_surface, fill_mix),
+        );
+        ui.painter().rect_stroke(
+            visual_rect,
+            10.0,
+            Stroke::new(
+                1.0,
+                palette.border.lerp_to_gamma(palette.accent, hover * 0.7),
+            ),
+            egui::StrokeKind::Inside,
+        );
+        chrome::draw_glasses(
+            ui.painter(),
+            visual_rect.left_center() + egui::vec2(17.0, 0.0),
+            0.62 + hover * 0.1,
+            palette.accent,
+        );
+        let title_color = palette
+            .foreground
+            .lerp_to_gamma(palette.accent, hover * 0.55);
+        let title_galley =
+            ui.painter()
+                .layout_no_wrap(label.to_owned(), theme::emphasis(13.0), title_color);
+        let keys_galley = ui.painter().layout_no_wrap(
+            keys.to_owned(),
+            egui::FontId::proportional(10.0),
+            palette.muted,
+        );
+        ui.painter().galley(
+            egui::pos2(
+                visual_rect.left() + 34.0,
+                visual_rect.center().y - title_galley.size().y * 0.5,
+            ),
+            title_galley,
+            title_color,
+        );
+        ui.painter().galley(
+            egui::pos2(
+                visual_rect.right() - keys_galley.size().x - 10.0,
+                visual_rect.center().y - keys_galley.size().y * 0.5,
+            ),
+            keys_galley,
+            palette.muted,
+        );
+        return response
+            .on_hover_text(format!("{label}  ·  {keys}"))
+            .clicked();
+    }
+
+    let caption = format!("{label}  {keys}");
+    let galley = ui.painter().layout_no_wrap(
+        caption.clone(),
+        egui::FontId::proportional(12.0),
+        palette.foreground,
+    );
+    let width = 30.0 + galley.size().x + 8.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let hot = response.hovered() || response.has_focus();
+    if hot {
+        ui.painter().rect_filled(rect, 9.0, palette.accent_surface);
+    }
+    let color = if hot {
+        palette.accent
+    } else {
+        palette.foreground
+    };
+    chrome::draw_icon(ui, rect.left_center() + egui::vec2(15.0, 0.0), icon, color);
+    ui.painter().galley(
+        egui::pos2(rect.left() + 28.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        color,
+    );
+    response.on_hover_text(caption).clicked()
 }

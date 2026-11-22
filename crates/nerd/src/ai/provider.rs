@@ -7,7 +7,6 @@ use std::time::Duration;
 use eframe::Storage;
 use eframe::egui::{self, Button, RichText, TextEdit, Ui};
 
-
 type ModelResult = Result<Vec<String>, String>;
 type ModelLookup = Receiver<ModelResult>;
 
@@ -22,26 +21,166 @@ pub struct Provider {
 }
 
 pub const PROVIDERS: &[Provider] = &[
-    Provider { id: "ollama", name: "Ollama", local: true, ollama: true, endpoint: "http://127.0.0.1:11434/api/generate", docs: "https://ollama.com/download" },
-    Provider { id: "lmstudio", name: "LM Studio", local: true, ollama: false, endpoint: "http://127.0.0.1:1234/v1/chat/completions", docs: "https://lmstudio.ai" },
-    Provider { id: "llamacpp", name: "llama.cpp", local: true, ollama: false, endpoint: "http://127.0.0.1:8080/v1/chat/completions", docs: "https://github.com/ggml-org/llama.cpp" },
-    Provider { id: "jan", name: "Jan", local: true, ollama: false, endpoint: "http://127.0.0.1:1337/v1/chat/completions", docs: "https://jan.ai" },
-    Provider { id: "gpt4all", name: "GPT4All", local: true, ollama: false, endpoint: "http://127.0.0.1:4891/v1/chat/completions", docs: "https://www.nomic.ai/gpt4all" },
-    Provider { id: "localai", name: "LocalAI", local: true, ollama: false, endpoint: "http://127.0.0.1:8080/v1/chat/completions", docs: "https://localai.io" },
-    Provider { id: "openrouter", name: "OpenRouter", local: false, ollama: false, endpoint: "https://openrouter.ai/api/v1/chat/completions", docs: "https://openrouter.ai/keys" },
-    Provider { id: "openai", name: "OpenAI", local: false, ollama: false, endpoint: "https://api.openai.com/v1/chat/completions", docs: "https://platform.openai.com/api-keys" },
-    Provider { id: "gemini", name: "Google Gemini", local: false, ollama: false, endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", docs: "https://aistudio.google.com/apikey" },
-    Provider { id: "vertex", name: "Vertex AI", local: false, ollama: false, endpoint: "", docs: "https://cloud.google.com/vertex-ai" },
-    Provider { id: "groq", name: "Groq", local: false, ollama: false, endpoint: "https://api.groq.com/openai/v1/chat/completions", docs: "https://console.groq.com/keys" },
-    Provider { id: "mistral", name: "Mistral", local: false, ollama: false, endpoint: "https://api.mistral.ai/v1/chat/completions", docs: "https://console.mistral.ai" },
-    Provider { id: "fireworks", name: "Fireworks.ai", local: false, ollama: false, endpoint: "https://api.fireworks.ai/inference/v1/chat/completions", docs: "https://fireworks.ai/account/api-keys" },
-    Provider { id: "together", name: "Together AI", local: false, ollama: false, endpoint: "https://api.together.xyz/v1/chat/completions", docs: "https://api.together.ai" },
-    Provider { id: "nvidia", name: "NVIDIA", local: false, ollama: false, endpoint: "https://integrate.api.nvidia.com/v1/chat/completions", docs: "https://build.nvidia.com" },
-    Provider { id: "deepseek", name: "DeepSeek", local: false, ollama: false, endpoint: "https://api.deepseek.com/chat/completions", docs: "https://platform.deepseek.com/api_keys" },
-    Provider { id: "xai", name: "xAI", local: false, ollama: false, endpoint: "https://api.x.ai/v1/chat/completions", docs: "https://console.x.ai" },
-    Provider { id: "cohere", name: "Cohere", local: false, ollama: false, endpoint: "https://api.cohere.ai/compatibility/v1/chat/completions", docs: "https://dashboard.cohere.com/api-keys" },
-    Provider { id: "cerebras", name: "Cerebras", local: false, ollama: false, endpoint: "https://api.cerebras.ai/v1/chat/completions", docs: "https://cloud.cerebras.ai" },
-    Provider { id: "huggingface", name: "Hugging Face", local: false, ollama: false, endpoint: "https://router.huggingface.co/v1/chat/completions", docs: "https://huggingface.co/settings/tokens" },
+    Provider {
+        id: "ollama",
+        name: "Ollama",
+        local: true,
+        ollama: true,
+        endpoint: "http://127.0.0.1:11434/api/generate",
+        docs: "https://ollama.com/download",
+    },
+    Provider {
+        id: "lmstudio",
+        name: "LM Studio",
+        local: true,
+        ollama: false,
+        endpoint: "http://127.0.0.1:1234/v1/chat/completions",
+        docs: "https://lmstudio.ai",
+    },
+    Provider {
+        id: "llamacpp",
+        name: "llama.cpp",
+        local: true,
+        ollama: false,
+        endpoint: "http://127.0.0.1:8080/v1/chat/completions",
+        docs: "https://github.com/ggml-org/llama.cpp",
+    },
+    Provider {
+        id: "jan",
+        name: "Jan",
+        local: true,
+        ollama: false,
+        endpoint: "http://127.0.0.1:1337/v1/chat/completions",
+        docs: "https://jan.ai",
+    },
+    Provider {
+        id: "gpt4all",
+        name: "GPT4All",
+        local: true,
+        ollama: false,
+        endpoint: "http://127.0.0.1:4891/v1/chat/completions",
+        docs: "https://www.nomic.ai/gpt4all",
+    },
+    Provider {
+        id: "localai",
+        name: "LocalAI",
+        local: true,
+        ollama: false,
+        endpoint: "http://127.0.0.1:8080/v1/chat/completions",
+        docs: "https://localai.io",
+    },
+    Provider {
+        id: "openrouter",
+        name: "OpenRouter",
+        local: false,
+        ollama: false,
+        endpoint: "https://openrouter.ai/api/v1/chat/completions",
+        docs: "https://openrouter.ai/keys",
+    },
+    Provider {
+        id: "openai",
+        name: "OpenAI",
+        local: false,
+        ollama: false,
+        endpoint: "https://api.openai.com/v1/chat/completions",
+        docs: "https://platform.openai.com/api-keys",
+    },
+    Provider {
+        id: "gemini",
+        name: "Google Gemini",
+        local: false,
+        ollama: false,
+        endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        docs: "https://aistudio.google.com/apikey",
+    },
+    Provider {
+        id: "vertex",
+        name: "Vertex AI",
+        local: false,
+        ollama: false,
+        endpoint: "",
+        docs: "https://cloud.google.com/vertex-ai",
+    },
+    Provider {
+        id: "groq",
+        name: "Groq",
+        local: false,
+        ollama: false,
+        endpoint: "https://api.groq.com/openai/v1/chat/completions",
+        docs: "https://console.groq.com/keys",
+    },
+    Provider {
+        id: "mistral",
+        name: "Mistral",
+        local: false,
+        ollama: false,
+        endpoint: "https://api.mistral.ai/v1/chat/completions",
+        docs: "https://console.mistral.ai",
+    },
+    Provider {
+        id: "fireworks",
+        name: "Fireworks.ai",
+        local: false,
+        ollama: false,
+        endpoint: "https://api.fireworks.ai/inference/v1/chat/completions",
+        docs: "https://fireworks.ai/account/api-keys",
+    },
+    Provider {
+        id: "together",
+        name: "Together AI",
+        local: false,
+        ollama: false,
+        endpoint: "https://api.together.xyz/v1/chat/completions",
+        docs: "https://api.together.ai",
+    },
+    Provider {
+        id: "nvidia",
+        name: "NVIDIA",
+        local: false,
+        ollama: false,
+        endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
+        docs: "https://build.nvidia.com",
+    },
+    Provider {
+        id: "deepseek",
+        name: "DeepSeek",
+        local: false,
+        ollama: false,
+        endpoint: "https://api.deepseek.com/chat/completions",
+        docs: "https://platform.deepseek.com/api_keys",
+    },
+    Provider {
+        id: "xai",
+        name: "xAI",
+        local: false,
+        ollama: false,
+        endpoint: "https://api.x.ai/v1/chat/completions",
+        docs: "https://console.x.ai",
+    },
+    Provider {
+        id: "cohere",
+        name: "Cohere",
+        local: false,
+        ollama: false,
+        endpoint: "https://api.cohere.ai/compatibility/v1/chat/completions",
+        docs: "https://dashboard.cohere.com/api-keys",
+    },
+    Provider {
+        id: "cerebras",
+        name: "Cerebras",
+        local: false,
+        ollama: false,
+        endpoint: "https://api.cerebras.ai/v1/chat/completions",
+        docs: "https://cloud.cerebras.ai",
+    },
+    Provider {
+        id: "huggingface",
+        name: "Hugging Face",
+        local: false,
+        ollama: false,
+        endpoint: "https://router.huggingface.co/v1/chat/completions",
+        docs: "https://huggingface.co/settings/tokens",
+    },
 ];
 
 #[derive(Clone)]
@@ -127,11 +266,14 @@ impl Preferences {
         let palette = crate::theme::current(ui.ctx());
         ui.set_min_width(420.0);
         ui.label(RichText::new("Set up a model").font(crate::theme::emphasis(18.0)));
-        ui.label(RichText::new(match self.wizard_step {
-            0 => "1 of 3 · Where the model runs",
-            1 => "2 of 3 · Choose a provider",
-            _ => "3 of 3 · Connect",
-        }).color(palette.muted));
+        ui.label(
+            RichText::new(match self.wizard_step {
+                0 => "1 of 3 · Where the model runs",
+                1 => "2 of 3 · Choose a provider",
+                _ => "3 of 3 · Connect",
+            })
+            .color(palette.muted),
+        );
         ui.add_space(8.0);
         let mut finished = false;
         if self.wizard_step == 0 {
@@ -141,19 +283,24 @@ impl Preferences {
                 self.wizard_step = 1;
             }
         } else if self.wizard_step == 1 {
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                for provider in PROVIDERS {
-                    let label = if provider.local {
-                        format!("{} · local", provider.name)
-                    } else {
-                        format!("{} · API key", provider.name)
-                    };
-                    if ui.selectable_label(self.provider == provider.id, label).clicked() {
-                        self.provider = provider.id.into();
-                        self.endpoint = provider.endpoint.into();
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    for provider in PROVIDERS {
+                        let label = if provider.local {
+                            format!("{} · local", provider.name)
+                        } else {
+                            format!("{} · API key", provider.name)
+                        };
+                        if ui
+                            .selectable_label(self.provider == provider.id, label)
+                            .clicked()
+                        {
+                            self.provider = provider.id.into();
+                            self.endpoint = provider.endpoint.into();
+                        }
                     }
-                }
-            });
+                });
             ui.add_space(8.0);
             if ui.button("Next").clicked() {
                 self.wizard_step = 2;
@@ -168,14 +315,32 @@ impl Preferences {
                 }
             } else {
                 ui.label("The key is stored in the system keychain on this computer.");
-                ui.add(TextEdit::singleline(&mut self.api_key).password(true).hint_text("API key").desired_width(360.0));
+                ui.add(
+                    TextEdit::singleline(&mut self.api_key)
+                        .password(true)
+                        .hint_text("API key")
+                        .desired_width(360.0),
+                );
             }
             ui.add_space(6.0);
-            ui.add(TextEdit::singleline(&mut self.endpoint).hint_text("Endpoint").desired_width(360.0));
-            ui.add(TextEdit::singleline(&mut self.model).hint_text("Model name").char_limit(128).desired_width(360.0));
+            ui.add(
+                TextEdit::singleline(&mut self.endpoint)
+                    .hint_text("Endpoint")
+                    .desired_width(360.0),
+            );
+            ui.add(
+                TextEdit::singleline(&mut self.model)
+                    .hint_text("Model name")
+                    .char_limit(128)
+                    .desired_width(360.0),
+            );
             ui.add_space(8.0);
-            let ready = !self.model.trim().is_empty() && (provider.local || !self.api_key.trim().is_empty());
-            if ui.add_enabled(ready, Button::new("Save and enable")).clicked() {
+            let ready = !self.model.trim().is_empty()
+                && (provider.local || !self.api_key.trim().is_empty());
+            if ui
+                .add_enabled(ready, Button::new("Save and enable"))
+                .clicked()
+            {
                 self.enabled = true;
                 self.wizard = false;
                 finished = true;
@@ -195,7 +360,10 @@ impl Preferences {
                 .selected_text(current)
                 .show_ui(ui, |ui| {
                     for provider in PROVIDERS {
-                        if ui.selectable_label(self.provider == provider.id, provider.name).clicked() {
+                        if ui
+                            .selectable_label(self.provider == provider.id, provider.name)
+                            .clicked()
+                        {
                             self.provider = provider.id.into();
                             self.endpoint = provider.endpoint.into();
                         }
@@ -214,7 +382,12 @@ impl Preferences {
         } else {
             ui.label("API key");
             ui.label("Stored in the system keychain, not in the settings file.");
-            ui.add(TextEdit::singleline(&mut self.api_key).password(true).hint_text("API key").desired_width(width.min(360.0)));
+            ui.add(
+                TextEdit::singleline(&mut self.api_key)
+                    .password(true)
+                    .hint_text("API key")
+                    .desired_width(width.min(360.0)),
+            );
             if let Some(error) = &self.keychain_error {
                 ui.label(RichText::new(error).color(crate::theme::current(ui.ctx()).error));
             }
@@ -378,11 +551,11 @@ fn write_api_key(secret: &str) -> Result<(), keyring::Error> {
 }
 
 fn provider_by_id(id: &str) -> Provider {
-    PROVIDERS.iter().copied().find(|provider| provider.id == id).unwrap_or(PROVIDERS[0])
-}
-
-pub fn ollama_reachable() -> bool {
-    local_agent(3).get(MODELS_ENDPOINT).call().is_ok()
+    PROVIDERS
+        .iter()
+        .copied()
+        .find(|provider| provider.id == id)
+        .unwrap_or(PROVIDERS[0])
 }
 
 pub(crate) fn open_link(url: &str) {
@@ -555,6 +728,9 @@ mod tests {
             crate::ai::suggested_command("Try this:\n```sh\nls -la\n```"),
             Some("ls -la".into())
         );
-        assert_eq!(crate::ai::suggested_command("```\nrm -rf /\necho no\n```"), None);
+        assert_eq!(
+            crate::ai::suggested_command("```\nrm -rf /\necho no\n```"),
+            None
+        );
     }
 }
