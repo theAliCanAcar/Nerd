@@ -513,9 +513,17 @@ impl TerminalApp {
                     .corner_radius(10)
                     .inner_margin(egui::Margin::symmetric(12, 7))
                     .show(ui, |ui| {
-                        ui.style_mut().visuals.widgets.inactive.bg_fill = palette.accent;
-                        ui.style_mut().visuals.widgets.hovered.bg_fill = palette.accent;
-                        ui.button(RichText::new("Jump to Latest").color(palette.action_text))
+                        let text = RichText::new("Jump to Latest")
+                            .strong()
+                            .size(13.0)
+                            .color(palette.action_text);
+                        ui.add(
+                            egui::Button::new(text)
+                                .fill(palette.action)
+                                .hover_fill(palette.accent)
+                                .active_fill(palette.accent)
+                                .corner_radius(8.0),
+                        )
                     })
                     .inner
             });
