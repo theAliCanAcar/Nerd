@@ -517,13 +517,27 @@ impl TerminalApp {
                             .strong()
                             .size(13.0)
                             .color(palette.action_text);
-                        ui.add(
-                            egui::Button::new(text)
-                                .fill(palette.action)
-                                .hover_fill(palette.accent)
-                                .active_fill(palette.accent)
-                                .corner_radius(8.0),
-                        )
+                        let button = egui::Button::new(text)
+                            .fill(palette.action)
+                            .corner_radius(8.0);
+                        let response = ui.add(button);
+                        if response.hovered() {
+                            ui.painter().rect(
+                                response.rect,
+                                8.0,
+                                palette.accent,
+                                Stroke::NONE,
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().text(
+                                response.rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "Jump to Latest",
+                                egui::FontId::proportional(13.0),
+                                palette.action_text,
+                            );
+                        }
+                        response
                     })
                     .inner
             });
