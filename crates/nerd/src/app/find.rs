@@ -1,19 +1,22 @@
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub(super) enum SearchKind {
     #[default]
     All,
     Files,
     Folders,
+    /// Natural-language smart search query.
+    SmartSearch(String),
 }
 
 impl SearchKind {
-    pub(super) fn label(self) -> &'static str {
+    pub(super) fn label(&self) -> &'static str {
         match self {
             SearchKind::All => "All",
             SearchKind::Files => "Files",
             SearchKind::Folders => "Folders",
+            SearchKind::SmartSearch(_) => "Smart",
         }
     }
 }
@@ -39,8 +42,8 @@ impl FileSearch {
             return;
         }
         self.submitted = query.clone();
-        self.submitted_kind = self.kind;
-        let kind = self.kind;
+        self.submitted_kind = self.kind.clone();
+        let kind = self.kind.clone();
         self.hits.clear();
         self.selected = 0;
         if query.chars().count() < 2 {
@@ -115,7 +118,7 @@ fn find_paths(query: &str, kind: SearchKind) -> Vec<String> {
             match kind {
                 SearchKind::Folders => folder,
                 SearchKind::Files => !folder,
-                SearchKind::All => true,
+                SearchKind::All | SearchKind::SmartSearch(_) => true,
             }
         });
     }
@@ -171,7 +174,7 @@ fn phrase_paths(
         let path = entry.path();
         let is_dir = path.is_dir();
         let allowed = match kind {
-            SearchKind::All => true,
+            SearchKind::All | SearchKind::SmartSearch(_) => true,
             SearchKind::Files => !is_dir,
             SearchKind::Folders => is_dir,
         };
@@ -211,7 +214,7 @@ fn walk_paths(
         let path = entry.path();
         let is_dir = path.is_dir();
         let allowed = match kind {
-            SearchKind::All => true,
+            SearchKind::All | SearchKind::SmartSearch(_) => true,
             SearchKind::Files => !is_dir,
             SearchKind::Folders => is_dir,
         };
