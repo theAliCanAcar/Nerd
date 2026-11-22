@@ -753,8 +753,7 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
 }
 
 fn view_of(slot: &Slot) -> Value {
-    slot.dirty.store(true, Ordering::Relaxed);
-    json!({"snap": snapshot_value(&slot.session.snapshot())})
+    immediate_view(slot)
 }
 
 fn immediate_view(slot: &Slot) -> Value {
