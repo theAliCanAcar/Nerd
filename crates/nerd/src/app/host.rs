@@ -668,19 +668,19 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
                 .collect::<Vec<_>>();
             let slot = slot(value)?;
             slot.session.write(&bytes)?;
-            Ok(immediate_view(&slot))
+            Ok(view_of(&slot))
         }
         "paste" => {
             let slot = slot(value)?;
             slot.session
                 .paste(value.get("text").and_then(Value::as_str).unwrap_or(""))?;
-            Ok(immediate_view(&slot))
+            Ok(view_of(&slot))
         }
         "key" => {
             let slot = slot(value)?;
             slot.session
                 .key(parse_key(value.get("key"))?, modifiers(value))?;
-            Ok(immediate_view(&slot))
+            Ok(view_of(&slot))
         }
         "mouse" => {
             let handled = slot(value)?.session.mouse(
@@ -753,6 +753,11 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
 }
 
 fn view_of(slot: &Slot) -> Value {
+    slot.dirty.store(true, Ordering::Relaxed);
+    json!({"snap": snapshot_value(&slot.session.snapshot())})
+}
+
+fn immediate_view(slot: &Slot) -> Value {
     slot.dirty.store(true, Ordering::Relaxed);
     json!({"snap": snapshot_value(&slot.session.snapshot())})
 }
