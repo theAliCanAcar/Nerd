@@ -380,7 +380,7 @@ impl TerminalApp {
                 .and_then(|search| search.matches.get(search.index))
                 .filter(|found| found.scrollback_offset == snapshot.scrollback_offset)
                 .map(|found| (found.row, found.col, found.len));
-            snapshot.cursor_shape = self.cursor_style.resolve(snapshot.cursor_shape);
+            let cursor_shape = self.cursor_style.resolve(snapshot.cursor_shape);
             grid::paint(
                 &ui.painter_at(body),
                 &grid,
@@ -389,6 +389,7 @@ impl TerminalApp {
                 tab.selection,
                 found,
                 focused,
+                cursor_shape,
             );
             if focused && !snapshot.exited {
                 let (row, col) = snapshot.cursor.unwrap_or((0, 0));
@@ -725,7 +726,7 @@ impl TerminalApp {
                         if std::mem::take(&mut self.file_search.focus) {
                             field.request_focus();
                         }
-                        let mut kind = self.file_search.kind;
+                        let mut kind = self.file_search.kind.clone();
                         egui::ComboBox::from_id_salt("find kind")
                             .width(110.0)
                             .selected_text(kind.label())
@@ -733,7 +734,7 @@ impl TerminalApp {
                                 for choice in
                                     [SearchKind::All, SearchKind::Files, SearchKind::Folders]
                                 {
-                                    ui.selectable_value(&mut kind, choice, choice.label());
+                                    ui.selectable_value(&mut kind, choice.clone(), choice.label());
                                 }
                             });
                         self.file_search.kind = kind;

@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub(super) enum SearchKind {
     #[default]
     All,
@@ -131,7 +131,7 @@ fn find_paths(query: &str, kind: &SearchKind) -> Vec<String> {
         name_has_phrase(right, &phrase).cmp(&name_has_phrase(left, &phrase))
     });
     hits.dedup();
-    if kind != SearchKind::All {
+    if kind != &SearchKind::All {
         hits.retain(|path| {
             let folder = std::path::Path::new(path).is_dir();
             match kind {
@@ -167,7 +167,7 @@ fn name_has_phrase(path: &str, phrase: &str) -> i32 {
 fn phrase_paths(
     dir: &std::path::Path,
     query: &str,
-    kind: SearchKind,
+    kind: &SearchKind,
     hits: &mut Vec<String>,
     found: &mut usize,
     depth: usize,
@@ -210,7 +210,7 @@ fn phrase_paths(
 fn walk_paths(
     dir: &std::path::Path,
     query: &str,
-    kind: SearchKind,
+    kind: &SearchKind,
     hits: &mut Vec<String>,
     depth: usize,
 ) {

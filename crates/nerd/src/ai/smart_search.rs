@@ -32,7 +32,10 @@ fn send(_route: &Route, _prompt: &str) -> Result<String, String> {
 
 /// Pass a natural-language smart-search query to the configured AI provider and
 /// return a structured result. Callable from the search execution logic.
-pub(crate) fn smart_search_query(route: &Route, query: String) -> Result<SmartSearchResult, String> {
+pub(crate) fn smart_search_query(
+    route: &Route,
+    query: String,
+) -> Result<SmartSearchResult, String> {
     let prompt = build_prompt(&query);
     let raw = send(route, &prompt)?;
     let matches = raw
@@ -41,7 +44,11 @@ pub(crate) fn smart_search_query(route: &Route, query: String) -> Result<SmartSe
         .filter(|l| !l.is_empty())
         .map(ToOwned::to_owned)
         .collect();
-    Ok(SmartSearchResult { query, matches, raw })
+    Ok(SmartSearchResult {
+        query,
+        matches,
+        raw,
+    })
 }
 
 #[cfg(test)]
@@ -62,7 +69,10 @@ mod tests {
         let result = smart_search_query(&test_route(), "find the entry point".to_string())
             .expect("smart search should succeed with mocked provider");
         assert_eq!(result.query, "find the entry point");
-        assert_eq!(result.matches, vec!["src/main.rs", "src/lib.rs", "README.md"]);
+        assert_eq!(
+            result.matches,
+            vec!["src/main.rs", "src/lib.rs", "README.md"]
+        );
         assert!(!result.raw.is_empty());
     }
 

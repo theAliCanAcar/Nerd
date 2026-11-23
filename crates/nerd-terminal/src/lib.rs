@@ -84,6 +84,10 @@ pub struct Snapshot {
     pub exit_code: Option<i32>,
     pub history_size: usize,
     pub scrollback_offset: usize,
+    /// The program asked to receive mouse events.
+    pub mouse_mode: bool,
+    /// The alternate screen wants wheel events as arrow keys.
+    pub alt_scroll: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -357,6 +361,7 @@ impl Session {
                 status.exit.and_then(|exit| exit.code()),
             )
         };
+        let mode = *term.mode();
         let cursor_visible = !exited
             && content.display_offset == 0
             && cursor.shape != CursorShape::Hidden
@@ -405,6 +410,8 @@ impl Session {
             exit_code,
             history_size: term.history_size(),
             scrollback_offset: content.display_offset,
+            mouse_mode: mode.intersects(TermMode::MOUSE_MODE),
+            alt_scroll: mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL),
         }
     }
 

@@ -224,7 +224,9 @@ impl TerminalInput<'_> {
                     *self.wheel += delta.y * scale;
                     let lines = (*self.wheel as i32).clamp(-32, 32);
                     *self.wheel -= lines as f32;
-                    if lines != 0 { changed = true; }
+                    if lines != 0 {
+                        changed = true;
+                    }
                     if lines != 0 {
                         let mouse = if lines > 0 {
                             MouseEvent::WheelUp
@@ -249,7 +251,12 @@ impl TerminalInput<'_> {
             *self.selection = None;
             *self.selecting = false;
             *self.used = true;
-            self.session.scroll_to_bottom();
+            // key() and paste() already jump to the live screen. A second
+            // round trip here waited on a full grid copy for every character.
+            let jumped = matches!(event, Event::Key { .. } | Event::Paste(_));
+            if !jumped && snapshot.scrollback_offset > 0 {
+                self.session.scroll_to_bottom();
+            }
             if let Err(error) = result {
                 *self.error = Some(format!("Could not write to the shell: {error:#}"));
             }

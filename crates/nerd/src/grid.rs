@@ -1,6 +1,12 @@
-use eframe::egui::{self, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
+use eframe::egui::{
+    self, Color32, FontId, Galley, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2,
+};
 use nerd_terminal::{Cell, Color, CursorShape, Snapshot};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 
 use crate::theme::Palette;
 
@@ -75,55 +81,92 @@ pub fn paint(
     selection: Option<Selection>,
     search_match: Option<(usize, usize, usize)>,
     focused: bool,
+    cursor_shape: CursorShape,
 ) {
     let selected = selection.map(Selection::range);
     let clip = painter.clip_rect();
     let first_row = ((clip.top() - grid.rect.top()) / grid.height)
         .floor()
         .max(0.0) as usize;
-    let last_row = (((clip.bottom() - grid.rect.top()) / grid.height).ceil() as usize)
-        .min(snapshot.rows);
-    let row_start = first_row * snapshot.cols;
-    let row_end = (last_row * snapshot.cols).min(snapshot.cells.len());
-    // Paint backgrounds first so each wide glyph can extend into its trailing cell.
-    for index in row_start..row_end {
-        let cell = &snapshot.cells[index];
-        let (row, col) = (index / snapshot.cols, index % snapshot.cols);
-        let rect = grid.bounds(row, col, false);
-        let (_, bg) = colors(cell, palette);
-        let highlight = selected.as_ref().is_some_and(|range| {
-            range.contains(&(row, col))
-                || (cell.spacer && col > 0 && range.contains(&(row, col - 1)))
-                || (cell.wide && range.contains(&(row, col + 1)))
-        });
-        let found = search_match.is_some_and(|(r, c, len)| row == r && (c..c + len).contains(&col));
-        let bg = if highlight {
-            palette.selection
-        } else if found {
-            palette.accent_surface
-        } else {
-            bg
+    let last_row =
+        (((clip.bottom() - grid.rect.top()) / grid.height).ceil() as usize).min(snapshot.rows);
+    for row in first_row..last_row {
+        let start = row * snapshot.cols;
+        let end = (start + snapshot.cols).min(snapshot.cells.len());
+        let mut span: Option<(usize, Color32)> = None;
+        let fill = |painter: &Painter, from: usize, to: usize, color: Color32| {
+            if from >= to {
+                return;
+            }
+            let rect = Rect::from_min_size(
+                grid.rect.min + egui::vec2(from as f32 * grid.width, row as f32 * grid.height),
+                egui::vec2((to - from) as f32 * grid.width, grid.height),
+            );
+            painter.rect_filled(rect, 0.0, color);
         };
-        if bg != palette.terminal {
-            painter.rect_filled(rect, 0.0, bg);
+        for (col, cell) in snapshot.cells[start..end].iter().enumerate() {
+            let (_, bg) = colors(cell, palette);
+            let highlight = selected.as_ref().is_some_and(|range| {
+                range.contains(&(row, col))
+                    || (cell.spacer && col > 0 && range.contains(&(row, col - 1)))
+                    || (cell.wide && range.contains(&(row, col + 1)))
+            });
+            let found =
+                search_match.is_some_and(|(r, c, len)| row == r && (c..c + len).contains(&col));
+            let bg = if highlight {
+                palette.selection
+            } else if found {
+                palette.accent_surface
+            } else {
+                bg
+            };
+            if bg == palette.terminal {
+                if let Some((from, color)) = span.take() {
+                    fill(painter, from, col, color);
+                }
+                continue;
+            }
+            match span {
+                Some((_, color)) if color == bg => {}
+                Some((from, color)) => {
+                    fill(painter, from, col, color);
+                    span = Some((col, bg));
+                }
+                None => span = Some((col, bg)),
+            }
         }
-    }
-    for index in row_start..row_end {
-        let cell = &snapshot.cells[index];
-        if cell.hidden || cell.spacer {
-            continue;
+        if let Some((from, color)) = span {
+            fill(painter, from, end - start, color);
         }
-        let (row, col) = (index / snapshot.cols, index % snapshot.cols);
-        let rect = grid.bounds(row, col, cell.wide);
-        let (fg, _) = colors(cell, palette);
-        draw_cell(painter, grid, rect, cell, fg);
+
+        let origin = grid.rect.min + egui::vec2(0.0, row as f32 * grid.height);
+        for piece in row_pieces(painter, grid, snapshot, palette, row) {
+            let pos = origin + egui::vec2(piece.x, grid.text_offset);
+            painter.galley(pos, piece.galley.clone(), piece.color);
+            if piece.bold {
+                painter.galley(pos + egui::vec2(0.55, 0.0), piece.galley, piece.color);
+            }
+        }
+        for (col, cell) in snapshot.cells[start..end].iter().enumerate() {
+            if cell.hidden || cell.spacer || !(cell.underline || cell.strikeout) {
+                continue;
+            }
+            let (fg, _) = colors(cell, palette);
+            let rect = grid.bounds(row, col, cell.wide);
+            if cell.underline {
+                painter.hline(rect.x_range(), rect.bottom() - 2.0, Stroke::new(1.0, fg));
+            }
+            if cell.strikeout {
+                painter.hline(rect.x_range(), rect.center().y, Stroke::new(1.0, fg));
+            }
+        }
     }
 
     if let Some((row, col)) = snapshot.cursor.filter(|_| !snapshot.exited) {
         let cell = snapshot.cells.get(row * snapshot.cols + col);
         let rect = grid.bounds(row, col, cell.is_some_and(|c| c.wide));
         let accent = palette.accent;
-        match (focused, snapshot.cursor_shape) {
+        match (focused, cursor_shape) {
             (_, CursorShape::Hidden) => {}
             (false, _) | (_, CursorShape::HollowBlock) => {
                 painter.rect_stroke(rect, 0.0, Stroke::new(1.0, accent), StrokeKind::Inside);
@@ -149,6 +192,151 @@ pub fn paint(
                 );
             }
         }
+    }
+}
+
+#[derive(Clone)]
+struct GlyphRun {
+    x: f32,
+    galley: Arc<Galley>,
+    color: Color32,
+    bold: bool,
+}
+
+struct CachedRow {
+    width_bits: u32,
+    font_bits: u32,
+    runs: Vec<GlyphRun>,
+}
+
+thread_local! {
+    static ROW_CACHE: RefCell<HashMap<u64, CachedRow>> = RefCell::new(HashMap::new());
+}
+
+fn row_pieces(
+    painter: &Painter,
+    grid: &Geometry,
+    snapshot: &Snapshot,
+    palette: &Palette,
+    row: usize,
+) -> Vec<GlyphRun> {
+    let start = row * snapshot.cols;
+    let end = (start + snapshot.cols).min(snapshot.cells.len());
+    let cells = &snapshot.cells[start..end];
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    palette.foreground.to_array().hash(&mut hasher);
+    for cell in cells {
+        cell.text.hash(&mut hasher);
+        cell.bold.hash(&mut hasher);
+        cell.italic.hash(&mut hasher);
+        cell.hidden.hash(&mut hasher);
+        cell.spacer.hash(&mut hasher);
+        cell.wide.hash(&mut hasher);
+        let (fg, _) = colors(cell, palette);
+        fg.to_array().hash(&mut hasher);
+    }
+    let key = hasher.finish();
+    let font_bits = grid.font.size.to_bits();
+    let width_bits = grid.width.to_bits();
+    let cached = ROW_CACHE.with(|cache| {
+        cache.borrow().get(&key).and_then(|row| {
+            (row.font_bits == font_bits && row.width_bits == width_bits).then(|| row.runs.clone())
+        })
+    });
+    if let Some(runs) = cached {
+        return runs;
+    }
+    let runs = build_row(painter, grid, cells, palette);
+    ROW_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() > 512 {
+            cache.clear();
+        }
+        cache.insert(
+            key,
+            CachedRow {
+                width_bits,
+                font_bits,
+                runs: runs.clone(),
+            },
+        );
+    });
+    runs
+}
+
+fn build_row(
+    painter: &Painter,
+    grid: &Geometry,
+    cells: &[Cell],
+    palette: &Palette,
+) -> Vec<GlyphRun> {
+    let mut runs = Vec::new();
+    let mut col = 0;
+    while col < cells.len() {
+        let cell = &cells[col];
+        if cell.spacer || cell.hidden || cell.text.is_empty() || cell.text == " " {
+            col += 1;
+            continue;
+        }
+        let (fg, _) = colors(cell, palette);
+        let start_col = col;
+        let italic = cell.italic;
+        let bold = cell.bold;
+        let mut text = String::new();
+        if cell.wide {
+            text.push_str(&cell.text);
+            col += 1;
+        } else {
+            while col < cells.len() {
+                let next = &cells[col];
+                if next.wide
+                    || next.spacer
+                    || next.hidden
+                    || next.italic != italic
+                    || next.bold != bold
+                {
+                    break;
+                }
+                let (next_fg, _) = colors(next, palette);
+                if next_fg != fg || next.text.is_empty() {
+                    break;
+                }
+                text.push_str(&next.text);
+                col += 1;
+            }
+        }
+        runs.push(GlyphRun {
+            x: start_col as f32 * grid.width,
+            galley: layout_run(painter, grid, &text, fg, italic),
+            color: fg,
+            bold,
+        });
+    }
+    runs
+}
+
+fn layout_run(
+    painter: &Painter,
+    grid: &Geometry,
+    text: &str,
+    fg: Color32,
+    italic: bool,
+) -> Arc<Galley> {
+    if italic {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            text,
+            0.0,
+            egui::TextFormat {
+                font_id: grid.font.clone(),
+                color: fg,
+                italics: true,
+                ..Default::default()
+            },
+        );
+        painter.layout_job(job)
+    } else {
+        painter.layout_no_wrap(text.to_owned(), grid.font.clone(), fg)
     }
 }
 
