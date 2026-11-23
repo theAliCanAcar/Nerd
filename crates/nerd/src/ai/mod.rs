@@ -2,6 +2,7 @@ mod chat;
 mod provider;
 mod smart_search;
 
+#[allow(unused_imports)]
 pub(crate) use smart_search::{SmartSearchResult, smart_search_query};
 
 pub use chat::{

@@ -103,6 +103,10 @@ impl TerminalApp {
         // The pane has no in-pane title strip: the session name lives on the tab,
         // and the terminal surface fills the whole pane edge to edge.
         let body = rect;
+        let header = egui::Rect::from_min_max(
+            body.left_top(),
+            egui::pos2(body.right(), body.top() + 26.0),
+        );
         ui.painter().rect_filled(
             header,
             0.0,
