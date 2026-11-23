@@ -100,9 +100,9 @@ impl TerminalApp {
             return;
         };
         let active = index == self.active;
-        let header_bottom = (rect.top() + 28.0).clamp(rect.top(), rect.bottom());
-        let header = rect.with_max_y(header_bottom);
-        let body = rect.with_min_y(header.bottom());
+        // The pane has no in-pane title strip: the session name lives on the tab,
+        // and the terminal surface fills the whole pane edge to edge.
+        let body = rect;
         ui.painter().rect_filled(
             header,
             0.0,
