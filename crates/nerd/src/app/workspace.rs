@@ -509,7 +509,10 @@ impl TerminalApp {
             return None;
         }
         let nudge = egui::Area::new(egui::Id::new("return to latest"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, [-14.0, -12.0])
+            .anchor(
+                egui::Align2::CENTER_TOP,
+                [0.0, if sidebar { SIDEBAR_WIDTH + 14.0 } else { 36.0 }],
+            )
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 Frame::new()
