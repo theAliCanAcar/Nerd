@@ -343,10 +343,10 @@ fn layout_run(
 pub fn agent_rect(grid: &Geometry, cursor: (usize, usize)) -> Rect {
     let origin = grid.rect.min
         + egui::vec2(
-            (cursor.1 as f32 + 1.0) * grid.width + 12.0,
+            (cursor.1 as f32 + 1.0) * grid.width + 8.0,
             cursor.0 as f32 * grid.height,
         );
-    Rect::from_min_size(origin, egui::vec2(34.0, grid.height.max(18.0)))
+    Rect::from_min_size(origin, egui::vec2(46.0, grid.height.max(18.0)))
 }
 
 pub fn paint_agent(painter: &Painter, rect: Rect, color: Color32, background: Color32) {
@@ -358,6 +358,33 @@ pub fn paint_agent(painter: &Painter, rect: Rect, color: Color32, background: Co
         StrokeKind::Inside,
     );
     crate::chrome::draw_glasses(painter, rect.center(), 0.55, color);
+}
+
+pub fn paint_stars(painter: &Painter, rect: Rect, color: Color32, background: Color32) {
+    painter.rect_filled(rect, 6.0, background);
+    painter.rect_stroke(
+        rect,
+        6.0,
+        Stroke::new(1.0, color.gamma_multiply(0.55)),
+        StrokeKind::Inside,
+    );
+    for (offset, radius) in [(-9.0, 3.1), (0.0, 4.0), (9.0, 3.1)] {
+        painter.add(egui::Shape::convex_polygon(
+            star_points(rect.center() + egui::vec2(offset, if offset == 0.0 { -1.2 } else { 1.4 }), radius),
+            color,
+            Stroke::NONE,
+        ));
+    }
+}
+
+fn star_points(center: Pos2, radius: f32) -> Vec<Pos2> {
+    (0..10)
+        .map(|step| {
+            let angle = -std::f32::consts::FRAC_PI_2 + step as f32 * std::f32::consts::PI / 5.0;
+            let length = if step % 2 == 0 { radius } else { radius * 0.42 };
+            center + egui::vec2(angle.cos(), angle.sin()) * length
+        })
+        .collect()
 }
 
 pub fn plain_text(snapshot: &Snapshot) -> String {

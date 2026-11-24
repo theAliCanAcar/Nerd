@@ -53,7 +53,7 @@ pub(super) struct FileSearch {
 }
 
 impl FileSearch {
-    pub(super) fn sync(&mut self, ctx: &Context) {
+    pub(super) fn sync(&mut self, ctx: &Context, route: Option<ai::Route>) {
         let (query, kind) = parse_query(&self.query, &self.kind);
         if query == self.submitted && kind == self.submitted_kind {
             return;
@@ -68,7 +68,7 @@ impl FileSearch {
         let (tx, rx) = std::sync::mpsc::channel();
         self.job = Some(rx);
         std::thread::spawn(move || {
-            let hits = find_paths(&query, &kind);
+            let hits = find_paths(&query, &kind, route);
             let _ = tx.send((query, kind, hits));
             ctx.request_repaint();
         });
@@ -95,7 +95,19 @@ impl FileSearch {
     }
 }
 
-fn find_paths(query: &str, kind: &SearchKind) -> Vec<String> {
+fn find_paths(query: &str, kind: &SearchKind, route: Option<ai::Route>) -> Vec<String> {
+    if let SearchKind::SmartSearch(text) = kind {
+        let query = if text.trim().is_empty() { query } else { text.as_str() };
+        let Some(route) = route else {
+            return Vec::new();
+        };
+        if query.trim().is_empty() {
+            return Vec::new();
+        }
+        return ai::smart_search_query(&route, query.to_owned())
+            .map(|result| result.matches)
+            .unwrap_or_default();
+    }
     let mut hits = Vec::new();
     #[cfg(target_os = "macos")]
     if let Ok(output) = std::process::Command::new("/usr/bin/mdfind")

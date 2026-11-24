@@ -14,8 +14,6 @@ pub(super) struct TerminalInput<'a> {
     pub(super) error: &'a mut Option<String>,
     pub(super) used: &'a mut bool,
     pub(super) draft: &'a mut String,
-    pub(super) phrase: &'a mut Option<String>,
-    pub(super) can_convert: bool,
 }
 
 impl TerminalInput<'_> {
@@ -53,6 +51,7 @@ impl TerminalInput<'_> {
                         *self.focus_cancel = true;
                         break;
                     }
+                    self.draft.push_str(text);
                     self.session.paste(text)
                 }
                 Event::Text(text) if self.writable => {
@@ -109,20 +108,6 @@ impl TerminalInput<'_> {
                     let Some((key, mods)) = input::terminal_key(*key, *modifiers) else {
                         continue;
                     };
-                    if key == TermKey::Enter
-                        && !mods.ctrl
-                        && !mods.alt
-                        && self.can_convert
-                        && self.phrase.is_none()
-                        && ai::looks_like_prose(self.draft)
-                    {
-                        let line = std::mem::take(self.draft);
-                        let erasures = vec![0x7f; line.chars().count()];
-                        let _ = self.session.write(&erasures);
-                        *self.phrase = Some(line);
-                        *self.used = true;
-                        continue;
-                    }
                     if key == TermKey::Backspace {
                         self.draft.pop();
                     } else if key == TermKey::Enter {

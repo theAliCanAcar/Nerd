@@ -1,4 +1,6 @@
-use super::provider::{Route, request};
+use super::provider::Route;
+#[cfg(not(test))]
+use super::provider::request;
 
 /// Structured response returned by the smart-search AI integration.
 #[derive(Debug, Clone, PartialEq)]
