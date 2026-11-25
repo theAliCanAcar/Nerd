@@ -551,40 +551,55 @@ impl TerminalApp {
             )
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                Frame::new()
-                    .fill(palette.chrome)
-                    .stroke(Stroke::new(1.0, palette.border))
-                    .corner_radius(10)
-                    .inner_margin(egui::Margin::symmetric(12, 7))
-                    .show(ui, |ui| {
-                        let text = RichText::new("Jump to Latest")
-                            .strong()
-                            .size(13.0)
-                            .color(palette.action_text);
-                        let button = egui::Button::new(text)
-                            .fill(palette.action)
-                            .corner_radius(8.0);
-                        let response = ui.add(button);
-                        if response.hovered() {
-                            ui.painter().rect(
-                                response.rect,
-                                8.0,
-                                palette.accent,
-                                Stroke::NONE,
-                                egui::StrokeKind::Inside,
-                            );
-                            ui.painter().text(
-                                response.rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "Jump to Latest",
-                                egui::FontId::proportional(13.0),
-                                palette.action_text,
-                            );
-                        }
-                        response
-                    })
-                    .inner
-            });
+                // Pill-shaped floating chip: solid accent fill with a dark
+                // down-arrow glyph and "Jump to Latest" label. Hover tints the
+                // pill brighter; it stands apart from the flat chrome chips
+                // used elsewhere in the UI.
+                let hovered = ui.input(|input| input.pointer.hovered());
+                let pill_fill = if hovered {
+                    palette.action.gamma_multiply(1.15)
+                } else {
+                    palette.action
+                };
+                let label = RichText::new("Jump to Latest")
+                    .strong()
+                    .size(12.0)
+                    .color(palette.action_text);
+                // Arrow glyph width + gap before the label text.
+                const ARROW_W: f32 = 9.0;
+                const GAP: f32 = 7.0;
+                let text_size = ui.fonts(|fonts| fonts.galley(&label, None, Color32::TRANSPARENT).size());
+                let content_w = ARROW_W + GAP + text_size.x;
+                let pill_h = 26.0;
+                let button = egui::Button::new(RichText::new(" ").color(Color32::TRANSPARENT))
+                    .fill(pill_fill)
+                    .corner_radius(f32::INFINITY)
+                    .frame(false);
+                let response = ui.add_sized([content_w, pill_h], button);
+                // Draw arrow + label centered inside the pill.
+                let center = response.rect.center();
+                let group_left = center.x - content_w * 0.5;
+                let arrow_cx = group_left + ARROW_W * 0.5;
+                let arrow = egui::Rect::from_center_size(egui::pos2(arrow_cx, center.y), egui::vec2(ARROW_W, 7.0));
+                ui.painter().line_segment(
+                    [arrow.left_top(), arrow.center_bottom()],
+                    egui::Stroke::new(1.8, palette.action_text),
+                );
+                ui.painter().line_segment(
+                    [arrow.right_top(), arrow.center_bottom()],
+                    egui::Stroke::new(1.8, palette.action_text),
+                );
+                let text_left = group_left + ARROW_W + GAP;
+                ui.painter().text(
+                    egui::pos2(text_left + text_size.x * 0.5, center.y),
+                    egui::Align2::CENTER_CENTER,
+                    "Jump to Latest",
+                    egui::FontId::proportional(12.0),
+                    palette.action_text,
+                );
+                response
+            })
+            .inner;
         if nudge.inner.clicked() {
             if let Some(session) = &tab.session {
                 session.scroll_to_bottom();
