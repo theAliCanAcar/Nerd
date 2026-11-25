@@ -555,7 +555,7 @@ impl eframe::App for TerminalApp {
         });
         let mut events = ctx.input(|i| i.events.clone());
         let now = ctx.input(|input| input.time);
-        // Mouse movement is allowed so users can reach the tip's Add to line action.
+        // Mouse movement is allowed so users can reach the tip's floating Add to line button.
         // Keyboard input dismisses the tip and restarts the idle timer.
         let user_activity = events
             .iter()

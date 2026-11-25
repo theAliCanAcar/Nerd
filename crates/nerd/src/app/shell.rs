@@ -109,7 +109,45 @@ impl TerminalApp {
         };
         let index = self.idle_tip_index % tips.len() + 1;
         let width = (ctx.content_rect().width() - 48.0).clamp(250.0, 350.0);
+
+        // The action lives in its own pill anchored above the prompt, so it is
+        // reachable without hunting through the tip card's text rows.
         let mut add_to_line = false;
+        egui::Area::new(egui::Id::new("idle command tip action"))
+            .anchor(egui::Align2::LEFT_BOTTOM, [18.0, -64.0])
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let label = if showing_added { "Added" } else { "Add to line" };
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(132.0, 34.0), Sense::click());
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                add_to_line = response.clicked();
+                let fill = if showing_added {
+                    palette.accent_surface.gamma_multiply(alpha)
+                } else {
+                    palette.accent.gamma_multiply(alpha)
+                };
+                ui.painter().rect_filled(rect, 17.0, fill);
+                ui.painter().rect_stroke(
+                    rect,
+                    17.0,
+                    Stroke::new(1.0, palette.border.gamma_multiply(alpha)),
+                    egui::StrokeKind::Inside,
+                );
+                let text_color = if showing_added {
+                    palette.foreground.gamma_multiply(alpha)
+                } else {
+                    Color32::from_black_alpha(255).gamma_multiply(alpha)
+                };
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER,
+                    label,
+                    egui::FontId::proportional(13.0),
+                    text_color,
+                );
+            });
 
         let response = egui::Area::new(egui::Id::new("idle command tip"))
             .anchor(
@@ -163,25 +201,11 @@ impl TerminalApp {
                             });
                         });
                         ui.add_space(5.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(description)
-                                    .size(11.0)
-                                    .color(palette.muted.gamma_multiply(alpha)),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                add_to_line = ui
-                                    .add_enabled(
-                                        !showing_added,
-                                        Button::new(if showing_added {
-                                            "Added"
-                                        } else {
-                                            "Add to line"
-                                        }),
-                                    )
-                                    .clicked();
-                            });
-                        });
+                        ui.label(
+                            RichText::new(description)
+                                .size(11.0)
+                                .color(palette.muted.gamma_multiply(alpha)),
+                        );
                         ui.label(
                             RichText::new("Adds to the prompt only · press Enter when ready")
                                 .size(9.0)
