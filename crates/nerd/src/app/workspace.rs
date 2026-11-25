@@ -551,51 +551,78 @@ impl TerminalApp {
             )
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                // Pill-shaped floating chip: solid accent fill with a dark
-                // down-arrow glyph and "Jump to Latest" label. Hover tints the
-                // pill brighter; it stands apart from the flat chrome chips
-                // used elsewhere in the UI.
+                // Distinct design: a compact "dock" — a dark glass card with an
+                // accent top edge, a bouncing down-chevron and a small label.
+                // It reads as a different widget family from the flat chrome
+                // chips used elsewhere in the UI.
                 let hovered = ui.input(|input| input.pointer.hovered());
-                let pill_fill = if hovered {
-                    palette.action.gamma_multiply(1.15)
+                let pressed = ui.input(|input| input.pointer.button_pressed(egui::PointerButton::Primary));
+                let card_fill = if hovered {
+                    palette.chrome.gamma_multiply(1.06)
                 } else {
-                    palette.action
+                    palette.chrome
                 };
+                let accent_line = if hovered {
+                    palette.accent.gamma_multiply(1.2)
+                } else {
+                    palette.accent
+                };
+                // Gentle bob so the button invites attention while scrolled up.
+                let t = ctx.input(|input| input.time);
+                let bob = (t * 2.4).sin() * 2.0;
+                ui.add_space(bob);
+                const PAD_X: f32 = 12.0;
+                const PAD_Y: f32 = 8.0;
+                const CHEV_W: f32 = 10.0;
+                const GAP: f32 = 7.0;
                 let label = RichText::new("Jump to Latest")
                     .strong()
                     .size(12.0)
-                    .color(palette.action_text);
-                // Arrow glyph width + gap before the label text.
-                const ARROW_W: f32 = 9.0;
-                const GAP: f32 = 7.0;
+                    .color(palette.foreground);
                 let text_size = ui.fonts(|fonts| fonts.galley(&label, None, Color32::TRANSPARENT).size());
-                let content_w = ARROW_W + GAP + text_size.x;
-                let pill_h = 26.0;
+                let content_w = CHEV_W + GAP + text_size.x;
+                let card_w = content_w + PAD_X * 2.0;
+                let card_h = 24.0 + PAD_Y * 2.0;
                 let button = egui::Button::new(RichText::new(" ").color(Color32::TRANSPARENT))
-                    .fill(pill_fill)
-                    .corner_radius(f32::INFINITY)
+                    .fill(card_fill)
+                    .corner_radius(10.0)
                     .frame(false);
-                let response = ui.add_sized([content_w, pill_h], button);
-                // Draw arrow + label centered inside the pill.
-                let center = response.rect.center();
+                let response = ui.add_sized([card_w, card_h], button);
+                if hovered {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let rect = response.rect;
+                // Card body: subtle border brightens on hover.
+                ui.painter().rect_stroke(
+                    rect,
+                    10.0,
+                    egui::Stroke::new(1.0, if hovered { palette.accent.gamma_multiply(0.7) } else { palette.border }),
+                    egui::StrokeKind::Inside,
+                );
+                // Accent top edge, inset and rounded, like a little dock tab.
+                let edge = egui::Rect::from_min_max(
+                    rect.left_top() + egui::vec2(PAD_X, 0.0),
+                    rect.left_top() + egui::vec2(rect.width() - PAD_X, 3.0),
+                );
+                ui.painter().rect_filled(edge, 1.5, accent_line);
+                // Down chevron (two strokes) left of the label.
+                let center = rect.center();
                 let group_left = center.x - content_w * 0.5;
-                let arrow_cx = group_left + ARROW_W * 0.5;
-                let arrow = egui::Rect::from_center_size(egui::pos2(arrow_cx, center.y), egui::vec2(ARROW_W, 7.0));
-                ui.painter().line_segment(
-                    [arrow.left_top(), arrow.center_bottom()],
-                    egui::Stroke::new(1.8, palette.action_text),
-                );
-                ui.painter().line_segment(
-                    [arrow.right_top(), arrow.center_bottom()],
-                    egui::Stroke::new(1.8, palette.action_text),
-                );
-                let text_left = group_left + ARROW_W + GAP;
+                let chev_cx = group_left + CHEV_W * 0.5;
+                let chev_y = center.y + if pressed { 1.0 } else { 0.0 };
+                let left = egui::pos2(chev_cx - CHEV_W * 0.5, chev_y - 3.0);
+                let tip = egui::pos2(chev_cx, chev_y + 3.0);
+                let right = egui::pos2(chev_cx + CHEV_W * 0.5, chev_y - 3.0);
+                ui.painter().line_segment([left, tip], egui::Stroke::new(2.0, accent_line));
+                ui.painter().line_segment([tip, right], egui::Stroke::new(2.0, accent_line));
+                // Label text.
+                let text_left = group_left + CHEV_W + GAP;
                 ui.painter().text(
                     egui::pos2(text_left + text_size.x * 0.5, center.y),
                     egui::Align2::CENTER_CENTER,
                     "Jump to Latest",
                     egui::FontId::proportional(12.0),
-                    palette.action_text,
+                    palette.foreground,
                 );
                 response
             })
