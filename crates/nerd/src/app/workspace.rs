@@ -548,9 +548,9 @@ impl TerminalApp {
         // the button always sits in the pane that is scrolled, not floating
         // over whatever happens to be at the window's bottom-center.
         let nudge = egui::Area::new(egui::Id::new("return to latest"))
-            .anchor(egui::Align2::CENTER_TOP, [0.0, terminal_rect.top() + 46.0])
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
+                    .anchor(egui::Align2::BOTTOM_RIGHT, [-12.0, -12.0])
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
                 // Distinct design: a compact "dock" — a dark glass card with an
                 // accent top edge, a bouncing down-chevron and a small label.
                 // It reads as a different widget family from the flat chrome
