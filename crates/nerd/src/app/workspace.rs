@@ -542,13 +542,13 @@ impl TerminalApp {
         if !tab.scrolled {
             return None;
         }
-        // Inside the terminal: anchor to the top of the active pane's content,
-        // just below its header strip. That is where newest output appears and
-        // where the user's gaze is after wheeling up through scrollback — so
-        // the button always sits in the pane that is scrolled, not floating
-        // over whatever happens to be at the window's bottom-center.
-        let nudge = egui::Area::new(egui::Id::new("return to latest"))
-                    .anchor(egui::Align2::BOTTOM_RIGHT, [-12.0, -12.0])
+        // Inside the terminal: anchor just below the header strip at the top,
+                // where newest output appears and where the user's gaze is after
+                // wheeling up through scrollback. Positioning at the top-right keeps
+                // the button visible and in the natural reading path, rather than
+                // hidden at the bottom-right corner.
+                let nudge = egui::Area::new(egui::Id::new("return to latest"))
+                            .anchor(egui::Align2::TOP_RIGHT, [-12.0, 12.0])
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
                 // Distinct design: a compact "dock" — a dark glass card with an
