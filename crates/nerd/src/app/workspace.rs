@@ -541,10 +541,13 @@ impl TerminalApp {
         if !tab.scrolled {
             return None;
         }
+        // Bottom-center: the button sits where the newest output appears, so it
+        // never covers the header strip or the pane's title bar, and the user's
+        // gaze is already near it after wheeling up through scrollback.
         let nudge = egui::Area::new(egui::Id::new("return to latest"))
             .anchor(
-                egui::Align2::CENTER_TOP,
-                [0.0, if sidebar { SIDEBAR_WIDTH + 14.0 } else { 36.0 }],
+                egui::Align2::CENTER_BOTTOM,
+                [0.0, if sidebar { -(SIDEBAR_WIDTH + 14.0) } else { -14.0 }],
             )
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
