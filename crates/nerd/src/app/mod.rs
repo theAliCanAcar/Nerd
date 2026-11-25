@@ -610,7 +610,17 @@ impl eframe::App for TerminalApp {
         if searching || modal_open {
             events.clear();
         }
-        if let Some(overlay) = self.status_overlay(ctx, palette, use_sidebar) {
+        let terminal_rect = egui::CentralPanel::default().frame(
+            Frame::new()
+                .fill(if use_sidebar {
+                    palette.workspace
+                } else {
+                    palette.terminal
+                })
+                .inner_margin(if use_sidebar { 16 } else { 0 }),
+        )
+        .show(ctx, |ui| ui.max_rect());
+        if let Some(overlay) = self.status_overlay(ctx, palette, use_sidebar, terminal_rect) {
             events.retain(|event| !matches!(event, Event::PointerButton { pos, pressed: true, .. } if overlay.contains(*pos)));
         }
         egui::CentralPanel::default()

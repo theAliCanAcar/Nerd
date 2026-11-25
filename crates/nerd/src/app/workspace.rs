@@ -519,6 +519,7 @@ impl TerminalApp {
         ctx: &Context,
         palette: &Palette,
         sidebar: bool,
+        terminal_rect: egui::Rect,
     ) -> Option<egui::Rect> {
         let tab = &mut self.tabs[self.active];
         if let Some(error) = tab.error.as_deref().filter(|_| tab.session.is_some()) {
@@ -541,14 +542,13 @@ impl TerminalApp {
         if !tab.scrolled {
             return None;
         }
-        // Bottom-center: the button sits where the newest output appears, so it
-        // never covers the header strip or the pane's title bar, and the user's
-        // gaze is already near it after wheeling up through scrollback.
+        // Inside the terminal: anchor to the top of the active pane's content,
+        // just below its header strip. That is where newest output appears and
+        // where the user's gaze is after wheeling up through scrollback — so
+        // the button always sits in the pane that is scrolled, not floating
+        // over whatever happens to be at the window's bottom-center.
         let nudge = egui::Area::new(egui::Id::new("return to latest"))
-            .anchor(
-                egui::Align2::CENTER_BOTTOM,
-                [0.0, if sidebar { -(SIDEBAR_WIDTH + 14.0) } else { -14.0 }],
-            )
+            .anchor(egui::Align2::CENTER_TOP, [0.0, terminal_rect.top() + 46.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 // Distinct design: a compact "dock" — a dark glass card with an
@@ -567,10 +567,6 @@ impl TerminalApp {
                 } else {
                     palette.accent
                 };
-                // Gentle bob so the button invites attention while scrolled up.
-                let t = ctx.input(|input| input.time);
-                let bob = (t * 2.4).sin() * 2.0;
-                ui.add_space(bob);
                 const PAD_X: f32 = 12.0;
                 const PAD_Y: f32 = 8.0;
                 const CHEV_W: f32 = 10.0;
