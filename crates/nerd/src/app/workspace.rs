@@ -544,16 +544,16 @@ impl TerminalApp {
         }
         // Inside the terminal: centered horizontally on the terminal area and
         // floating just above its bottom edge, where newest output appears.
-        // Anchoring to the terminal rect (not the window) keeps the button in
-        // the white terminal area instead of drifting outside it.
+        // Area::anchor treats the offset as distance from the viewport corner,
+        // so compute it: center the card on the terminal's horizontal center
+        // and put its BOTTOM 16pt above the terminal's bottom edge — that keeps
+        // the whole card inside the white area instead of hanging below it.
+        let gap = 16.0;
+        let viewport = ctx.viewport_rect();
+        let offset_x = (terminal_rect.center().x - viewport.center().x).abs();
+        let offset_y = viewport.bottom() - terminal_rect.bottom() + gap;
         let nudge = egui::Area::new(egui::Id::new("return to latest"))
-            // Anchor is an offset from the viewport corner: center the card on
-            // the terminal's horizontal center and float it 16pt above the
-            // terminal's bottom edge so it stays inside the white area.
-            .anchor(
-                egui::Align2::CENTER_BOTTOM,
-                egui::vec2(terminal_rect.center().x, terminal_rect.bottom() - 16.0),
-            )
+            .anchor(egui::Align2::CENTER_BOTTOM, [offset_x, offset_y])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 // Distinct design: a compact "dock" — a dark glass card with an
