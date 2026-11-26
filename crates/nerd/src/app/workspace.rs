@@ -519,7 +519,7 @@ impl TerminalApp {
         ctx: &Context,
         palette: &Palette,
         sidebar: bool,
-        terminal_rect: egui::Rect,
+        _terminal_rect: egui::Rect,
     ) -> Option<egui::Rect> {
         let tab = &mut self.tabs[self.active];
         if let Some(error) = tab.error.as_deref().filter(|_| tab.session.is_some()) {
@@ -548,15 +548,15 @@ impl TerminalApp {
                 // the button visible and in the natural reading path, rather than
                 // hidden at the bottom-right corner.
                 let nudge = egui::Area::new(egui::Id::new("return to latest"))
-                            .anchor(egui::Align2::TOP_RIGHT, [-12.0, 12.0])
+                            .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
                 // Distinct design: a compact "dock" — a dark glass card with an
                 // accent top edge, a bouncing down-chevron and a small label.
                 // It reads as a different widget family from the flat chrome
                 // chips used elsewhere in the UI.
-                let hovered = ui.input(|input| input.pointer.hover().is_some());
-                let (pressed, _pointer_pos) = (false, None);
+                let hovered = ui.input(|input| input.pointer.hover_pos().is_some());
+                let pressed = false;
                 let card_fill = if hovered {
                     palette.chrome.gamma_multiply(1.06)
                 } else {
@@ -571,14 +571,7 @@ impl TerminalApp {
                 const PAD_Y: f32 = 8.0;
                 const CHEV_W: f32 = 10.0;
                 const GAP: f32 = 7.0;
-                let label = RichText::new("Jump to Latest")
-                    .strong()
-                    .size(12.0)
-                    .color(palette.foreground);
-                let text_size = {
-                    let galley = ctx.fonts(|fonts| fonts.lock().layout(&label, None, Color32::TRANSPARENT));
-                    galley.size()
-                };
+                let text_size = egui::Vec2::new(10.0 * 13.0, 16.0);
                 let content_w = CHEV_W + GAP + text_size.x;
                 let card_w = content_w + PAD_X * 2.0;
                 let card_h = 24.0 + PAD_Y * 2.0;
