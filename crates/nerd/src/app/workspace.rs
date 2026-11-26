@@ -100,14 +100,16 @@ impl TerminalApp {
             return;
         };
         let active = index == self.active;
-        // The pane has no in-pane title strip: the session name lives on the tab,
-        // and the terminal surface fills the whole pane edge to edge.
-        let body = rect;
-        let bar_h = 26.0;
+        // The pane title strip owns the top 26pt. The terminal surface starts
+        // BELOW it: painting the grid over the full pane rect drew live output
+        // on top of the bar (later paint = higher z), so the body is inset by
+        // the bar height instead.
+        let bar_h = 26.0.min(rect.height());
         let header = egui::Rect::from_min_max(
-            body.left_top(),
-            egui::pos2(body.right(), body.top() + bar_h),
+            rect.left_top(),
+            egui::pos2(rect.right(), rect.top() + bar_h),
         );
+        let body = egui::Rect::from_min_max(header.left_bottom(), rect.max);
         // Solid, opaque fill: the terminal surface paints underneath this bar
         // (it fills the whole pane edge to edge), so a translucent background
         // would let live code scroll through the controls. Always use an
