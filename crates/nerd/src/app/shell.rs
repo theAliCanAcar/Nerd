@@ -142,7 +142,7 @@ impl TerminalApp {
                 };
                 ui.painter().text(
                     rect.center(),
-                    egui::Align2::CENTER,
+                    egui::Align2::CENTER_CENTER,
                     label,
                     egui::FontId::proportional(13.0),
                     text_color,

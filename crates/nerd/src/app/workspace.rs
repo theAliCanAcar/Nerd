@@ -555,8 +555,8 @@ impl TerminalApp {
                 // accent top edge, a bouncing down-chevron and a small label.
                 // It reads as a different widget family from the flat chrome
                 // chips used elsewhere in the UI.
-                let pointer_pos = ui.input(|input| input.pointer.interact_pos());
-                let (hovered, pressed) = (false, false);
+                let hovered = ui.input(|input| input.pointer.hover().is_some());
+                let (pressed, _pointer_pos) = (false, None);
                 let card_fill = if hovered {
                     palette.chrome.gamma_multiply(1.06)
                 } else {
@@ -575,7 +575,10 @@ impl TerminalApp {
                     .strong()
                     .size(12.0)
                     .color(palette.foreground);
-                let text_size = ui.fonts(|fonts| fonts.layout_no_wrap(label.to_string(), egui::FontId::proportional(12.0)).size());
+                let text_size = {
+                    let galley = ctx.fonts(|fonts| fonts.lock().layout(&label, None, Color32::TRANSPARENT));
+                    galley.size()
+                };
                 let content_w = CHEV_W + GAP + text_size.x;
                 let card_w = content_w + PAD_X * 2.0;
                 let card_h = 24.0 + PAD_Y * 2.0;
@@ -621,8 +624,7 @@ impl TerminalApp {
                     palette.foreground,
                 );
                 response
-            })
-            .inner;
+            });
         if nudge.inner.clicked() {
             if let Some(session) = &tab.session {
                 session.scroll_to_bottom();
