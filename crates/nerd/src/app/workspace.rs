@@ -550,80 +550,53 @@ impl TerminalApp {
         // the whole card inside the white area instead of hanging below it.
         let gap = 16.0;
         let viewport = ctx.viewport_rect();
-        let offset_x = (terminal_rect.center().x - viewport.center().x).abs();
+        let offset_x = terminal_rect.center().x - viewport.center().x;
         let offset_y = viewport.bottom() - terminal_rect.bottom() + gap;
+        // Quiet, flat chip — same widget family as the shell-error chip above:
+        // chrome fill, 1px border, small label. The accent appears only on
+        // hover, so a transient scroll state never outshines an error.
         let nudge = egui::Area::new(egui::Id::new("return to latest"))
             .anchor(egui::Align2::CENTER_BOTTOM, [offset_x, offset_y])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                // Distinct design: a compact "dock" — a dark glass card with an
-                // accent top edge, a bouncing down-chevron and a small label.
-                // It reads as a different widget family from the flat chrome
-                // chips used elsewhere in the UI.
-                let hovered = ui.input(|input| input.pointer.hover_pos().is_some());
-                let pressed = false;
-                let card_fill = if hovered {
-                    palette.chrome.gamma_multiply(1.06)
-                } else {
-                    palette.chrome
-                };
-                let accent_line = if hovered {
-                    palette.accent.gamma_multiply(1.2)
-                } else {
-                    palette.accent
-                };
-                const PAD_X: f32 = 12.0;
-                const PAD_Y: f32 = 8.0;
-                const CHEV_W: f32 = 10.0;
-                const GAP: f32 = 7.0;
-                let text_size = egui::Vec2::new(10.0 * 13.0, 16.0);
-                let content_w = CHEV_W + GAP + text_size.x;
-                let card_w = content_w + PAD_X * 2.0;
-                let card_h = 24.0 + PAD_Y * 2.0;
-                let button = egui::Button::new(RichText::new(" ").color(Color32::TRANSPARENT))
-                    .fill(card_fill)
-                    .corner_radius(10.0)
+                // Measure the label so chevron + text stay centered as a group.
+                let label = RichText::new("Jump to Latest").color(palette.foreground);
+                // "Jump to Latest" at the default body size is ~92pt wide.
+                let text_width = 92.0;
+                let button = egui::Button::new(label)
+                    .fill(egui::Color32::TRANSPARENT)
                     .frame(false);
-                let response = ui.add_sized([card_w, card_h], button);
+                let response = ui.add(button);
+                let hovered = response.hovered();
+                let rect = response.rect;
                 if hovered {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                let rect = response.rect;
-                // Card body: subtle border brightens on hover.
+                // Chip body: chrome fill with a 1px border, brightening to the
+                // accent on hover — identical recipe to the error chip.
+                ui.painter().rect_filled(rect, 8.0, palette.chrome);
                 ui.painter().rect_stroke(
                     rect,
-                    10.0,
-                    egui::Stroke::new(1.0, if hovered { palette.accent.gamma_multiply(0.7) } else { palette.border }),
+                    8.0,
+                    egui::Stroke::new(1.0, if hovered { palette.accent } else { palette.border }),
                     egui::StrokeKind::Inside,
                 );
-                // Accent top edge, inset and rounded, like a little dock tab.
-                let edge = egui::Rect::from_min_max(
-                    rect.left_top() + egui::vec2(PAD_X, 0.0),
-                    rect.left_top() + egui::vec2(rect.width() - PAD_X, 3.0),
-                );
-                ui.painter().rect_filled(edge, 1.5, accent_line);
-                // Down chevron (two strokes) left of the label.
+                // Down chevron left of the label (two thin strokes).
                 let center = rect.center();
+                let content_w = 10.0 + 7.0 + text_width;
                 let group_left = center.x - content_w * 0.5;
-                let chev_cx = group_left + CHEV_W * 0.5;
-                let chev_y = center.y + if pressed { 1.0 } else { 0.0 };
-                let left = egui::pos2(chev_cx - CHEV_W * 0.5, chev_y - 3.0);
-                let tip = egui::pos2(chev_cx, chev_y + 3.0);
-                let right = egui::pos2(chev_cx + CHEV_W * 0.5, chev_y - 3.0);
-                ui.painter().line_segment([left, tip], egui::Stroke::new(2.0, accent_line));
-                ui.painter().line_segment([tip, right], egui::Stroke::new(2.0, accent_line));
-                // Label text.
-                let text_left = group_left + CHEV_W + GAP;
-                ui.painter().text(
-                    egui::pos2(text_left + text_size.x * 0.5, center.y),
-                    egui::Align2::CENTER_CENTER,
-                    "Jump to Latest",
-                    egui::FontId::proportional(12.0),
-                    palette.foreground,
-                );
+                let chev_cx = group_left + 5.0;
+                let left = egui::pos2(chev_cx - 5.0, center.y - 3.0);
+                let tip = egui::pos2(chev_cx, center.y + 3.0);
+                let right = egui::pos2(chev_cx + 5.0, center.y - 3.0);
+                ui.painter().line_segment([left, tip], egui::Stroke::new(1.5, palette.foreground));
+                ui.painter().line_segment([tip, right], egui::Stroke::new(1.5, palette.foreground));
                 response
             });
-        if nudge.inner.clicked() {
+        // Click the chip, or press End while scrolled back, to return to the
+        // newest output — a keyboard path for terminal-heavy use.
+        let end_pressed = ctx.input(|input| input.key_pressed(Key::End));
+        if nudge.inner.clicked() || (end_pressed && tab.scrolled) {
             if let Some(session) = &tab.session {
                 session.scroll_to_bottom();
             }
