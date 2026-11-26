@@ -104,7 +104,7 @@ impl TerminalApp {
         // BELOW it: painting the grid over the full pane rect drew live output
         // on top of the bar (later paint = higher z), so the body is inset by
         // the bar height instead.
-        let bar_h = 26.0.min(rect.height());
+        let bar_h = rect.height().min(26.0);
         let header = egui::Rect::from_min_max(
             rect.left_top(),
             egui::pos2(rect.right(), rect.top() + bar_h),
