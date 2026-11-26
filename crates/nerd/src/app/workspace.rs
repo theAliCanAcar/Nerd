@@ -103,18 +103,21 @@ impl TerminalApp {
         // The pane has no in-pane title strip: the session name lives on the tab,
         // and the terminal surface fills the whole pane edge to edge.
         let body = rect;
+        let bar_h = 26.0;
         let header = egui::Rect::from_min_max(
             body.left_top(),
-            egui::pos2(body.right(), body.top() + 26.0),
+            egui::pos2(body.right(), body.top() + bar_h),
         );
-        ui.painter().rect_filled(
-            header,
-            0.0,
-            if active {
-                palette.chrome
-            } else {
-                palette.workspace
-            },
+        // Solid, opaque fill: the terminal surface paints underneath this bar
+        // (it fills the whole pane edge to edge), so a translucent background
+        // would let live code scroll through the controls. Always use an
+        // opaque chrome colour and cap it with a hairline divider.
+        ui.painter().rect_filled(header, 0.0, palette.chrome);
+        // Hairline divider under the bar (this egui build has no *_line_at).
+        let y = header.bottom() + 0.5;
+        ui.painter().line_segment(
+            [egui::pos2(header.left(), y), egui::pos2(header.right(), y)],
+            egui::Stroke::new(1.0, palette.border),
         );
         if active {
             ui.painter().rect_filled(
@@ -542,27 +545,27 @@ impl TerminalApp {
         if !tab.scrolled {
             return None;
         }
-        // Inside the terminal: centered horizontally on the terminal area and
-        // floating just above its bottom edge, where newest output appears.
-        // Area::anchor treats the offset as distance from the viewport corner,
-        // so compute it: center the card on the terminal's horizontal center
-        // and put its BOTTOM 16pt above the terminal's bottom edge — that keeps
-        // the whole card inside the white area instead of hanging below it.
-        let gap = 16.0;
+        // Docked to the pane's title bar: the pane header (26pt) sits at the
+        // top of terminal_rect, and its Close button is a 17x17 mark flush in
+        // the top-right corner. The chip hangs directly UNDER that button,
+        // offset 8pt below the header — a safe margin so it never overlaps the
+        // bar or the traffic-light zone on macOS. Area::anchor takes an offset
+        // from the viewport corner, so convert: right edge = pane's right edge
+        // minus a 6pt gutter (mirrors the 26pt tab-strip gutter), and top of
+        // the chip = header bottom + 8pt.
+        let margin_x = 6.0;
+        let gap_y = 8.0;
         let viewport = ctx.viewport_rect();
-        let offset_x = terminal_rect.center().x - viewport.center().x;
-        let offset_y = viewport.bottom() - terminal_rect.bottom() + gap;
-        // Quiet, flat chip — same widget family as the shell-error chip above:
-        // chrome fill, 1px border, small label. The accent appears only on
-        // hover, so a transient scroll state never outshines an error.
+        let offset_x = terminal_rect.right() - viewport.right() + margin_x;
+        let offset_y = terminal_rect.top() + 26.0 + gap_y - viewport.top();
+        // Quiet, flat chip — same widget family as the chrome toolbar marks:
+        // chrome fill, small label, accent only on hover, so a transient
+        // scroll state never outshines an error.
         let nudge = egui::Area::new(egui::Id::new("return to latest"))
-            .anchor(egui::Align2::CENTER_BOTTOM, [offset_x, offset_y])
+            .anchor(egui::Align2::RIGHT_TOP, [offset_x, offset_y])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                // Measure the label so chevron + text stay centered as a group.
                 let label = RichText::new("Jump to Latest").color(palette.foreground);
-                // "Jump to Latest" at the default body size is ~92pt wide.
-                let text_width = 92.0;
                 let button = egui::Button::new(label)
                     .fill(egui::Color32::TRANSPARENT)
                     .frame(false);
@@ -583,6 +586,7 @@ impl TerminalApp {
                 );
                 // Down chevron left of the label (two thin strokes).
                 let center = rect.center();
+                let text_width = 92.0; // "Jump to Latest" at the default body size.
                 let content_w = 10.0 + 7.0 + text_width;
                 let group_left = center.x - content_w * 0.5;
                 let chev_cx = group_left + 5.0;
