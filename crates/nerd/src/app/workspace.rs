@@ -519,7 +519,7 @@ impl TerminalApp {
         ctx: &Context,
         palette: &Palette,
         sidebar: bool,
-        _terminal_rect: egui::Rect,
+        terminal_rect: egui::Rect,
     ) -> Option<egui::Rect> {
         let tab = &mut self.tabs[self.active];
         if let Some(error) = tab.error.as_deref().filter(|_| tab.session.is_some()) {
@@ -542,14 +542,20 @@ impl TerminalApp {
         if !tab.scrolled {
             return None;
         }
-        // Inside the terminal: centered horizontally and floating just above
-        // the bottom edge of the terminal area, where newest output appears.
-        // Centering keeps it on the natural reading path while staying out of
-        // the way of the prompt line at the very bottom.
+        // Inside the terminal: centered horizontally on the terminal area and
+        // floating just above its bottom edge, where newest output appears.
+        // Anchoring to the terminal rect (not the window) keeps the button in
+        // the white terminal area instead of drifting outside it.
         let nudge = egui::Area::new(egui::Id::new("return to latest"))
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0])
+            // Anchor is an offset from the viewport corner: center the card on
+            // the terminal's horizontal center and float it 16pt above the
+            // terminal's bottom edge so it stays inside the white area.
+            .anchor(
+                egui::Align2::CENTER_BOTTOM,
+                egui::vec2(terminal_rect.center().x, terminal_rect.bottom() - 16.0),
+            )
             .order(egui::Order::Foreground)
-                    .show(ctx, |ui| {
+            .show(ctx, |ui| {
                 // Distinct design: a compact "dock" — a dark glass card with an
                 // accent top edge, a bouncing down-chevron and a small label.
                 // It reads as a different widget family from the flat chrome
