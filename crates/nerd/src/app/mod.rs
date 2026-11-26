@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Button, Context, Event, Frame, ImeEvent, Key, Layout, Margin, Modal,
+    self, Align, Button, Color32, Context, Event, Frame, ImeEvent, Key, Layout, Margin, Modal,
     MouseWheelUnit, PointerButton, RichText, Sense, Stroke, ThemePreference, Ui, Vec2,
     ViewportCommand,
 };
