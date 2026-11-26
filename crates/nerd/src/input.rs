@@ -24,6 +24,7 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ResetZoom,
+    OpenFolder,
 }
 
 pub const MAC: bool = cfg!(target_os = "macos");
@@ -64,6 +65,7 @@ pub fn app_shortcut(key: EguiKey, modifiers: egui::Modifiers) -> Option<Action> 
         EguiKey::F if MAC || modifiers.shift => Some(Action::Search),
         EguiKey::I if modifiers.shift => Some(Action::AskAi),
         EguiKey::P if modifiers.shift => Some(Action::CommandPalette),
+        EguiKey::O if modifiers.shift => Some(Action::OpenFolder),
         EguiKey::Comma if MAC => Some(Action::Settings),
         EguiKey::F6 if modifiers.shift => Some(Action::FocusToolbar),
         EguiKey::C if !MAC && modifiers.shift => Some(Action::Copy),

@@ -18,6 +18,12 @@ const COMMANDS: &[(&str, &str, &str, Action)] = &[
         "Ctrl+Shift+B",
         Action::ToggleSidebar,
     ),
+    (
+        "Open Folder in File Manager",
+        "⇧⌘O",
+        "Ctrl+Shift+O",
+        Action::OpenFolder,
+    ),
     ("Read Visible Output", "", "", Action::ReadOutput),
     ("Increase Text Size", "⌘+", "Ctrl+Plus", Action::ZoomIn),
     ("Decrease Text Size", "⌘−", "Ctrl+Minus", Action::ZoomOut),

@@ -39,6 +39,51 @@ enum ScreenRequest {
     Close(usize),
 }
 
+/// The program and arguments that reveal `path` in the desktop file manager.
+///
+/// Each platform gets its native explorer: Finder on macOS, File Explorer on
+/// Windows, and the freedesktop file manager on Linux. `open_link` in
+/// `ai/provider.rs` covers URLs; this covers folders.
+fn reveal_command(path: &std::path::Path, os: &str) -> (String, Vec<String>) {
+    let target = path.to_string_lossy().to_string();
+    match os {
+        "macos" => ("open".to_owned(), vec![target]),
+        // `explorer` returns exit code 1 even when it succeeds, so callers ignore status.
+        "windows" => ("explorer".to_owned(), vec![target]),
+        _ => ("xdg-open".to_owned(), vec![target]),
+    }
+}
+
+fn reveal_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
+    let (program, args) = reveal_command(path, std::env::consts::OS);
+    std::process::Command::new(program)
+        .args(args)
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reveal_command;
+
+    #[test]
+    fn each_platform_reveals_with_its_native_file_manager() {
+        let path = std::path::Path::new("/tmp/project");
+        assert_eq!(reveal_command(path, "macos").0, "open");
+        assert_eq!(reveal_command(path, "windows").0, "explorer");
+        assert_eq!(reveal_command(path, "linux").0, "xdg-open");
+        assert_eq!(reveal_command(path, "freebsd").0, "xdg-open");
+    }
+
+    #[test]
+    fn reveal_command_passes_the_folder_as_a_single_argument() {
+        let path = std::path::Path::new("/tmp/a folder with spaces");
+        let (_, args) = reveal_command(path, "linux");
+        assert_eq!(args.len(), 1);
+        assert_eq!(args[0], "/tmp/a folder with spaces");
+    }
+}
+
 struct Tab {
     id: usize,
     session: Option<Arc<dyn host::Shell>>,
@@ -517,6 +562,11 @@ impl TerminalApp {
             Action::ZoomIn => self.font_size = (self.font_size + 1.0).min(MAX_FONT_SIZE),
             Action::ZoomOut => self.font_size = (self.font_size - 1.0).max(MIN_FONT_SIZE),
             Action::ResetZoom => self.font_size = FONT_SIZE,
+            Action::OpenFolder => {
+                if let Some(path) = self.cwd.as_deref() {
+                    let _ = reveal_in_file_manager(path);
+                }
+            }
         }
     }
 }
