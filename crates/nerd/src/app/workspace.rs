@@ -306,6 +306,18 @@ impl TerminalApp {
         if response.clicked() {
             self.activate(index);
         }
+        // Every screen owns its own "Jump to Latest" chip. The pill's geometry
+        // is resolved before terminal input so a click on it never reaches the
+        // shell as a mouse report; the chip itself is painted at the end of
+        // this function, on top of the grid.
+        let chip = {
+            let reveal = ctx.animate_bool_with_time(
+                egui::Id::new(("jump to latest", shell_id)),
+                self.tabs[index].scrolled,
+                0.16,
+            );
+            (reveal > 0.0).then(|| (Self::jump_chip_rect(body, reveal), reveal))
+        };
         let tab = &mut self.tabs[index];
         tab.focus(focused);
         let mut restart = false;
@@ -358,7 +370,10 @@ impl TerminalApp {
                             }
                             _ => None,
                         };
-                        !point.is_some_and(|pos| agent_rect.is_some_and(|rect| rect.contains(pos)))
+                        !point.is_some_and(|pos| {
+                            agent_rect.is_some_and(|rect| rect.contains(pos))
+                                || chip.is_some_and(|(rect, _)| rect.contains(pos))
+                        })
                     })
                     .cloned()
                     .collect();
@@ -509,6 +524,19 @@ impl TerminalApp {
             ctx.request_repaint();
         }
 
+        // Each screen paints its own chip, clipped to that pane, so split and
+        // tabbed layouts never share a single scroll affordance.
+        if let Some((rect, reveal)) = chip {
+            if Self::paint_jump_chip(ui, palette, rect, reveal, shell_id) {
+                if let Some(session) = &tab.session {
+                    session.scroll_to_bottom();
+                }
+                tab.selection = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+
         if restart {
             let (id, size) = (tab.id, tab.size);
             let custom_title = tab.custom_title.take();
@@ -544,71 +572,113 @@ impl TerminalApp {
                         });
                 });
         }
+        // Each pane draws its own chip inside paint_pane, so this overlay no
+        // longer owns geometry. It keeps only the keyboard path: End returns
+        // the focused screen to the newest output.
+        let _ = terminal_rect;
         if !tab.scrolled {
             return None;
         }
-        // Docked to the pane's title bar: the pane header (26pt) sits at the
-        // top of terminal_rect, and its Close button is a 17x17 mark flush in
-        // the top-right corner. The chip hangs directly UNDER that button,
-        // offset 8pt below the header — a safe margin so it never overlaps the
-        // bar or the traffic-light zone on macOS. Area::anchor takes an offset
-        // from the viewport corner, so convert: right edge = pane's right edge
-        // minus a 6pt gutter (mirrors the 26pt tab-strip gutter), and top of
-        // the chip = header bottom + 8pt.
-        let margin_x = 6.0;
-        let gap_y = 8.0;
-        let viewport = ctx.viewport_rect();
-        let offset_x = terminal_rect.right() - viewport.right() + margin_x;
-        let offset_y = terminal_rect.top() + 26.0 + gap_y - viewport.top();
-        // Quiet, flat chip — same widget family as the chrome toolbar marks:
-        // chrome fill, small label, accent only on hover, so a transient
-        // scroll state never outshines an error.
-        let nudge = egui::Area::new(egui::Id::new("return to latest"))
-            .anchor(egui::Align2::RIGHT_TOP, [offset_x, offset_y])
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                let label = RichText::new("Jump to Latest").color(palette.foreground);
-                let button = egui::Button::new(label)
-                    .fill(egui::Color32::TRANSPARENT)
-                    .frame(false);
-                let response = ui.add(button);
-                let hovered = response.hovered();
-                let rect = response.rect;
-                if hovered {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                // Chip body: chrome fill with a 1px border, brightening to the
-                // accent on hover — identical recipe to the error chip.
-                ui.painter().rect_filled(rect, 8.0, palette.chrome);
-                ui.painter().rect_stroke(
-                    rect,
-                    8.0,
-                    egui::Stroke::new(1.0, if hovered { palette.accent } else { palette.border }),
-                    egui::StrokeKind::Inside,
-                );
-                // Down chevron left of the label (two thin strokes).
-                let center = rect.center();
-                let text_width = 92.0; // "Jump to Latest" at the default body size.
-                let content_w = 10.0 + 7.0 + text_width;
-                let group_left = center.x - content_w * 0.5;
-                let chev_cx = group_left + 5.0;
-                let left = egui::pos2(chev_cx - 5.0, center.y - 3.0);
-                let tip = egui::pos2(chev_cx, center.y + 3.0);
-                let right = egui::pos2(chev_cx + 5.0, center.y - 3.0);
-                ui.painter().line_segment([left, tip], egui::Stroke::new(1.5, palette.foreground));
-                ui.painter().line_segment([tip, right], egui::Stroke::new(1.5, palette.foreground));
-                response
-            });
-        // Click the chip, or press End while scrolled back, to return to the
-        // newest output — a keyboard path for terminal-heavy use.
-        let end_pressed = ctx.input(|input| input.key_pressed(Key::End));
-        if nudge.inner.clicked() || (end_pressed && tab.scrolled) {
+        if ctx.input(|input| input.key_pressed(Key::End)) {
             if let Some(session) = &tab.session {
                 session.scroll_to_bottom();
             }
             tab.selection = None;
         }
-        Some(nudge.response.rect)
+        None
+    }
+
+    /// Geometry of a pane's "Jump to Latest" pill, in screen space.
+    ///
+    /// Anchored to the bottom-centre of the pane body so every split and tab
+    /// gets its own chip in its own frame of reference. `reveal` (0..=1) slides
+    /// the pill up from below the pane edge and fades it in, which is the only
+    /// motion in the app that tracks scroll state.
+    fn jump_chip_rect(body: egui::Rect, reveal: f32) -> egui::Rect {
+        let ease = egui::emath::ease_in_ease_out(reveal);
+        let size = egui::vec2(132.0, 26.0);
+        let slide = (1.0 - ease) * 10.0;
+        let gutter = body.height().min(14.0);
+        let center = egui::pos2(
+            body.center().x,
+            body.bottom() - gutter - slide - size.y * 0.5,
+        );
+        let mut rect = egui::Rect::from_center_size(center, size);
+        // Keep the pill fully inside the pane even for short splits.
+        let min = body.left() + 4.0;
+        let max = body.right() - 4.0;
+        if rect.right() > max {
+            rect = rect.translate(egui::vec2(max - rect.right(), 0.0));
+        }
+        if rect.left() < min {
+            rect = rect.translate(egui::vec2(min - rect.left(), 0.0));
+        }
+        rect
+    }
+
+    /// Paints one pane's pill and returns whether it was clicked.
+    fn paint_jump_chip(
+        ui: &Ui,
+        palette: &Palette,
+        rect: egui::Rect,
+        reveal: f32,
+        shell_id: usize,
+    ) -> bool {
+        let clip = ui.clip_rect().intersect(rect.expand(2.0));
+        let painter = ui.painter().with_clip_rect(clip);
+        let response = ui.interact(
+            rect,
+            egui::Id::new(("jump to latest", shell_id)),
+            egui::Sense::click(),
+        );
+        let hovered = response.hovered();
+        let alpha = (reveal * 255.0).round().clamp(0.0, 255.0) as u8;
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let fill = palette.chrome.gamma_multiply(alpha as f32 / 255.0);
+        let border = if hovered {
+            palette.accent
+        } else {
+            palette.border
+        };
+        painter.rect_filled(
+            rect,
+            13.0,
+            fill.gamma_multiply(egui::emath::lerp(1.0..=1.16, alpha as f32 / 255.0)),
+        );
+        painter.rect_stroke(
+            rect,
+            13.0,
+            egui::Stroke::new(1.0, border.gamma_multiply(alpha as f32 / 255.0)),
+            egui::StrokeKind::Inside,
+        );
+        // Chevron + label, centred as one group.
+        let fg = palette.foreground.gamma_multiply(alpha as f32 / 255.0);
+        let font = egui::FontId::proportional(11.5);
+        let label = "Jump to Latest";
+        let galley = painter.layout_no_wrap(label.to_owned(), font, fg);
+        let chev_w = 9.0;
+        let gap = 7.0;
+        let content_w = chev_w + gap + galley.size().x;
+        let left = rect.center().x - content_w * 0.5;
+        let cy = rect.center().y;
+        let chev_cx = left + chev_w * 0.5;
+        let tip = egui::pos2(chev_cx, cy + 3.0);
+        painter.line_segment(
+            [egui::pos2(chev_cx - 4.0, cy - 2.5), tip],
+            egui::Stroke::new(1.5, fg),
+        );
+        painter.line_segment(
+            [tip, egui::pos2(chev_cx + 4.0, cy - 2.5)],
+            egui::Stroke::new(1.5, fg),
+        );
+        painter.galley(
+            egui::pos2(left + chev_w + gap, cy - galley.size().y * 0.5),
+            galley,
+            fg,
+        );
+        response.clicked()
     }
 
     pub(super) fn modal(&mut self, ctx: &Context) {
