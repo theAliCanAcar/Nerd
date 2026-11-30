@@ -28,6 +28,10 @@ version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 [[ -n "$version" ]] || die "Could not read the version from Cargo.toml."
 arch="$(uname -m)"
 
+if [[ -n "$(git status --porcelain)" ]]; then
+    die "The working tree is dirty. Commit or stash changes before generating a release."
+fi
+
 echo "generateRelease: Nerd ${version}"
 echo "generateRelease: removing the previous compile output so the three packages fit on disk"
 cargo clean
