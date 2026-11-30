@@ -23,14 +23,13 @@ impl TerminalApp {
         }
         let ctx = ui.ctx().clone();
         let released = ctx.input(|input| input.pointer.any_released());
-        if released {
-            if let (Some(shell), Some((target, side))) =
+        if released
+            && let (Some(shell), Some((target, side))) =
                 (self.dragging_pane.take(), self.drop_hint.take())
-            {
-                let split_id = self.next_split;
-                self.next_split += 1;
-                self.layout.move_beside(shell, target, side, split_id);
-            }
+        {
+            let split_id = self.next_split;
+            self.next_split += 1;
+            self.layout.move_beside(shell, target, side, split_id);
         }
         if let Some(request) = self.screen_request.take() {
             match request {
@@ -217,22 +216,21 @@ impl TerminalApp {
                 side_by_side: true,
             });
         }
-        if let Some(pointer) = ui.ctx().input(|input| input.pointer.latest_pos()) {
-            if self.dragging_pane.is_some()
-                && self.dragging_pane != Some(shell_id)
-                && rect.contains(pointer)
-            {
-                self.drop_hint = Some((shell_id, drop_side(rect, pointer)));
-            }
+        if let Some(pointer) = ui.ctx().input(|input| input.pointer.latest_pos())
+            && self.dragging_pane.is_some()
+            && self.dragging_pane != Some(shell_id)
+            && rect.contains(pointer)
+        {
+            self.drop_hint = Some((shell_id, drop_side(rect, pointer)));
         }
-        if let Some((target, side)) = self.drop_hint {
-            if target == shell_id {
-                ui.painter().rect_filled(
-                    drop_zone(rect, side),
-                    6.0,
-                    palette.accent.gamma_multiply(0.28),
-                );
-            }
+        if let Some((target, side)) = self.drop_hint
+            && target == shell_id
+        {
+            ui.painter().rect_filled(
+                drop_zone(rect, side),
+                6.0,
+                palette.accent.gamma_multiply(0.28),
+            );
         }
         let ctx = ui.ctx().clone();
         let grid = Geometry::new(ui, body, self.font_size);
@@ -503,13 +501,13 @@ impl TerminalApp {
                     ui.painter().galley(pos, galley, palette.foreground);
                 }
             }
-            if self.watch_failure {
-                if let Some(line) = labs::failure_line(&grid::plain_text(&snapshot)) {
-                    self.failure = Some(format!(
-                        "{line}\nA safer retry is to run the command with --help, or print the paths before changing anything."
-                    ));
-                    self.watch_failure = false;
-                }
+            if self.watch_failure
+                && let Some(line) = labs::failure_line(&grid::plain_text(&snapshot))
+            {
+                self.failure = Some(format!(
+                    "{line}\nA safer retry is to run the command with --help, or print the paths before changing anything."
+                ));
+                self.watch_failure = false;
             }
             if snapshot.exited {
                 restart = exit_card(ui, body, palette, snapshot.exit_code);
@@ -761,15 +759,15 @@ impl TerminalApp {
             .examples
             .show(ctx, &self.ai_preferences, example_context.as_deref());
         if let Some(command) = examples.run {
-            if let Some(reason) = ai::gate(&command) {
-                self.pending_reason = Some(reason);
-                self.pending_run = Some(command);
-            } else {
-                self.finish_run(command);
-            }
+            self.queue_run(command);
         }
         if let Some(command) = self.pending_run.clone() {
             let palette = theme::current(ctx);
+            let reason = self
+                .pending_reason
+                .clone()
+                .filter(|reason| !reason.is_empty())
+                .unwrap_or_else(|| "Run this command?".to_owned());
             let mut decision = None;
             let response = Modal::new(egui::Id::new("confirm run"))
                 .frame(chrome::dialog_frame(palette).fill(palette.warning_surface))
@@ -778,7 +776,7 @@ impl TerminalApp {
                     ui.heading("Review command");
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new(self.pending_reason.as_deref().unwrap_or("are you sure?"))
+                        RichText::new(&reason)
                             .font(egui::FontId::monospace(13.0))
                             .color(palette.foreground),
                     );
@@ -850,7 +848,7 @@ impl TerminalApp {
                     ui.horizontal(|ui| {
                         let field = ui.add(
                             egui::TextEdit::singleline(&mut self.file_search.query)
-                                .hint_text("Name")
+                                .hint_text("Name · /ai for smart search")
                                 .desired_width(330.0),
                         );
                         if std::mem::take(&mut self.file_search.focus) {
@@ -871,6 +869,9 @@ impl TerminalApp {
                         self.file_search.sync(ctx, self.ai_preferences.route());
                     });
                     ui.add_space(6.0);
+                    if let Some(message) = &self.file_search.smart_message {
+                        ui.label(message);
+                    }
                     if self.file_search.pending {
                         ui.spinner();
                         ui.label("Searching…");
@@ -945,8 +946,43 @@ impl TerminalApp {
             if let Some(path) = chosen {
                 self.insert_command(shell_quote(&path));
                 self.file_search.open = false;
+                self.file_search.cancel_smart();
             } else if close {
                 self.file_search.open = false;
+                self.file_search.cancel_smart();
+            }
+        }
+        if self.file_search.open
+            && let Some(query) = self.file_search.pending_smart.clone()
+        {
+            let route = self.ai_preferences.route();
+            let palette = theme::current(ctx);
+            let mut send = false;
+            let mut cancel = false;
+            let _response = Modal::new(egui::Id::new("confirm smart search"))
+                .frame(chrome::dialog_frame(palette))
+                .show(ctx, |ui| {
+                    ui.set_min_width(360.0);
+                    ui.heading("Search with AI?");
+                    ui.add_space(8.0);
+                    ui.label("This text will be sent to the configured AI provider:");
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(&query)
+                            .font(egui::FontId::monospace(13.0))
+                            .color(palette.foreground),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        send = ui.button("Send query").clicked();
+                        cancel = ui.button("Cancel").clicked()
+                            || ui.input(|input| input.key_pressed(Key::Escape));
+                    });
+                });
+            if send {
+                self.file_search.send_smart(ctx, route, query);
+            } else if cancel {
+                self.file_search.cancel_smart();
             }
         }
         if self.shortcuts_open {

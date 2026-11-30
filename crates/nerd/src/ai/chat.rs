@@ -224,10 +224,10 @@ impl Panel {
                             Button::new(RichText::new("Send").color(palette.action_text))
                                 .fill(palette.action),
                         );
-                        if send.clicked() {
-                            if let Some(route) = preferences.route() {
-                                self.start(ctx, route);
-                            }
+                        if send.clicked()
+                            && let Some(route) = preferences.route()
+                        {
+                            self.start(ctx, route);
                         }
                     }
                     close = ui.button("Close").clicked();

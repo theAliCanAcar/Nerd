@@ -73,6 +73,7 @@ impl Geometry {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Render inputs stay explicit at this call site.
 pub fn paint(
     painter: &Painter,
     grid: &Geometry,
@@ -370,7 +371,10 @@ pub fn paint_stars(painter: &Painter, rect: Rect, color: Color32, background: Co
     );
     for (offset, radius) in [(-9.0, 3.1), (0.0, 4.0), (9.0, 3.1)] {
         painter.add(egui::Shape::convex_polygon(
-            star_points(rect.center() + egui::vec2(offset, if offset == 0.0 { -1.2 } else { 1.4 }), radius),
+            star_points(
+                rect.center() + egui::vec2(offset, if offset == 0.0 { -1.2 } else { 1.4 }),
+                radius,
+            ),
             color,
             Stroke::NONE,
         ));

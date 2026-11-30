@@ -289,10 +289,10 @@ fn read_host(stream: impl std::io::Read + Send, client: Arc<Client>) {
             }
             continue;
         }
-        if let Some(id) = value.get("id").and_then(Value::as_u64) {
-            if let Some(tx) = client.pending.lock().expect("pending").remove(&id) {
-                let _ = tx.send(value);
-            }
+        if let Some(id) = value.get("id").and_then(Value::as_u64)
+            && let Some(tx) = client.pending.lock().expect("pending").remove(&id)
+        {
+            let _ = tx.send(value);
         }
     }
 }
@@ -428,7 +428,7 @@ impl Shell for RemoteSession {
     ) -> Result<bool> {
         let view = self.snapshot();
         let wheel = matches!(event, MouseEvent::WheelUp | MouseEvent::WheelDown);
-        if !view.mouse_mode && !(view.alt_scroll && wheel) {
+        if !(view.mouse_mode || view.alt_scroll && wheel) {
             return Ok(false);
         }
         self.client.send(json!({

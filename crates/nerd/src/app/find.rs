@@ -29,11 +29,11 @@ pub(super) const SMART_PREFIX: &str = "/ai ";
 /// When no trigger is present, the manually selected `fallback` kind is kept.
 pub(super) fn parse_query(input: &str, fallback: &SearchKind) -> (String, SearchKind) {
     let trimmed = input.trim();
-    if let Some(rest) = trimmed.strip_prefix(SMART_PREFIX.trim_end()) {
-        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-            let query = rest.trim().to_owned();
-            return (query.clone(), SearchKind::SmartSearch(query));
-        }
+    if let Some(rest) = trimmed.strip_prefix(SMART_PREFIX.trim_end())
+        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+    {
+        let query = rest.trim().to_owned();
+        return (query.clone(), SearchKind::SmartSearch(query));
     }
     (trimmed.to_owned(), fallback.clone())
 }
@@ -49,6 +49,10 @@ pub(super) struct FileSearch {
     pub(super) hits: Vec<String>,
     pub(super) selected: usize,
     pub(super) pending: bool,
+    /// Query waiting for explicit consent before it is sent to the AI provider.
+    pub(super) pending_smart: Option<String>,
+    /// Why a smart query could not be sent.
+    pub(super) smart_message: Option<String>,
     job: Option<std::sync::mpsc::Receiver<(String, SearchKind, Vec<String>)>>,
 }
 
@@ -63,15 +67,49 @@ impl FileSearch {
         self.hits.clear();
         self.selected = 0;
         self.job = None;
+        self.pending = false;
+        if matches!(kind, SearchKind::SmartSearch(_)) {
+            self.pending_smart = None;
+            self.smart_message = None;
+            if query.trim().is_empty() {
+                return;
+            }
+            if route.is_some() {
+                self.pending_smart = Some(query);
+            } else {
+                self.smart_message = Some("Smart search needs Ask AI enabled.".to_owned());
+            }
+            return;
+        }
+        self.pending_smart = None;
+        self.smart_message = None;
+        self.start(ctx, query, kind, route);
+    }
+
+    pub(super) fn send_smart(&mut self, ctx: &Context, route: Option<ai::Route>, query: String) {
+        self.pending_smart = None;
+        self.smart_message = None;
+        self.start(ctx, query.clone(), SearchKind::SmartSearch(query), route);
+    }
+
+    pub(super) fn cancel_smart(&mut self) {
+        self.pending_smart = None;
+        self.smart_message = None;
+    }
+
+    fn start(&mut self, ctx: &Context, query: String, kind: SearchKind, route: Option<ai::Route>) {
+        self.hits.clear();
+        self.selected = 0;
+        self.job = None;
         self.pending = true;
         let ctx = ctx.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        self.job = Some(rx);
         std::thread::spawn(move || {
             let hits = find_paths(&query, &kind, route);
             let _ = tx.send((query, kind, hits));
             ctx.request_repaint();
         });
+        self.job = Some(rx);
     }
 
     pub(super) fn poll(&mut self) {
@@ -97,7 +135,11 @@ impl FileSearch {
 
 fn find_paths(query: &str, kind: &SearchKind, route: Option<ai::Route>) -> Vec<String> {
     if let SearchKind::SmartSearch(text) = kind {
-        let query = if text.trim().is_empty() { query } else { text.as_str() };
+        let query = if text.trim().is_empty() {
+            query
+        } else {
+            text.as_str()
+        };
         let Some(route) = route else {
             return Vec::new();
         };
@@ -121,22 +163,22 @@ fn find_paths(query: &str, kind: &SearchKind, route: Option<ai::Route>) -> Vec<S
                 .map(str::to_owned),
         );
     }
-    if query.split_whitespace().nth(1).is_some() {
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            phrase_paths(
-                &std::path::PathBuf::from(home),
-                query,
-                kind,
-                &mut hits,
-                &mut 0,
-                0,
-            );
-        }
+    if query.split_whitespace().nth(1).is_some()
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    {
+        phrase_paths(
+            &std::path::PathBuf::from(home),
+            query,
+            kind,
+            &mut hits,
+            &mut 0,
+            0,
+        );
     }
-    if hits.is_empty() {
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            walk_paths(&std::path::PathBuf::from(home), query, kind, &mut hits, 0);
-        }
+    if hits.is_empty()
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    {
+        walk_paths(&std::path::PathBuf::from(home), query, kind, &mut hits, 0);
     }
     let phrase = query.to_lowercase();
     hits.sort_by(|left, right| {
@@ -300,5 +342,37 @@ mod tests {
         let (query, kind) = parse_query("/aidoc.txt", &SearchKind::All);
         assert_eq!(query, "/aidoc.txt");
         assert_eq!(kind, SearchKind::All);
+    }
+
+    fn route() -> crate::ai::Route {
+        crate::ai::Route {
+            endpoint: "http://localhost:11434".to_owned(),
+            model: "test-model".to_owned(),
+            key: String::new(),
+            ollama: true,
+        }
+    }
+
+    #[test]
+    fn smart_query_waits_for_confirmation() {
+        let mut search = FileSearch::default();
+        let ctx = egui::Context::default();
+        search.query = "/ai find invoices".to_owned();
+        search.sync(&ctx, Some(route()));
+        assert_eq!(search.pending_smart.as_deref(), Some("find invoices"));
+        assert!(search.hits.is_empty());
+        assert!(!search.pending);
+        assert!(search.job.is_none());
+    }
+
+    #[test]
+    fn smart_query_without_provider_is_not_sent() {
+        let mut search = FileSearch::default();
+        let ctx = egui::Context::default();
+        search.query = "/ai find invoices".to_owned();
+        search.sync(&ctx, None);
+        assert!(search.pending_smart.is_none());
+        assert!(search.smart_message.is_some());
+        assert!(search.job.is_none());
     }
 }

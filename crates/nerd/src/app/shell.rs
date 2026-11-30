@@ -117,8 +117,13 @@ impl TerminalApp {
             .anchor(egui::Align2::LEFT_BOTTOM, [18.0, -64.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                let label = if showing_added { "Added" } else { "Add to line" };
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(132.0, 34.0), Sense::click());
+                let label = if showing_added {
+                    "Added"
+                } else {
+                    "Add to line"
+                };
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(132.0, 34.0), Sense::click());
                 if response.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -218,20 +223,18 @@ impl TerminalApp {
             // Keep the current tip available while the user moves to its action.
             self.idle_tip_started = Some(now - typing_duration);
         }
-        if add_to_line {
-            if let Some(tab) = self.tabs.get_mut(self.active) {
-                if let Some(session) = &tab.session {
-                    match session.paste(command) {
-                        Ok(()) => {
-                            self.last_activity = now;
-                            self.idle_tip_started = Some(now - typing_duration);
-                            self.idle_tip_added_until = Some(now + 1.0);
-                        }
-                        Err(error) => {
-                            tab.error =
-                                Some(format!("Could not add the command to the line: {error:#}"));
-                        }
-                    }
+        if add_to_line
+            && let Some(tab) = self.tabs.get_mut(self.active)
+            && let Some(session) = &tab.session
+        {
+            match session.paste(command) {
+                Ok(()) => {
+                    self.last_activity = now;
+                    self.idle_tip_started = Some(now - typing_duration);
+                    self.idle_tip_added_until = Some(now + 1.0);
+                }
+                Err(error) => {
+                    tab.error = Some(format!("Could not add the command to the line: {error:#}"));
                 }
             }
         }

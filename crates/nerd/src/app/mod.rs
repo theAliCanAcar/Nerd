@@ -288,23 +288,22 @@ impl TerminalApp {
     }
 
     fn poll_phrase(&mut self, ctx: &Context) {
-        if self.phrase_job.is_none() {
-            if let Some(line) = self.phrase.take() {
-                if let Some(route) = self.ai_preferences.route() {
-                    let prompt = format!(
-                        "The user typed this in their own language. It may be any language and it is not a shell command: \"{line}\". Understand the meaning and reply with one fenced block that contains only the safest matching shell command. Do not run it."
-                    );
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    let ctx = ctx.clone();
-                    let _ = std::thread::Builder::new()
-                        .name("nerd-phrase".into())
-                        .spawn(move || {
-                            let _ = tx.send(ai::request(&route, &prompt));
-                            ctx.request_repaint();
-                        });
-                    self.phrase_job = Some(rx);
-                }
-            }
+        if self.phrase_job.is_none()
+            && let Some(line) = self.phrase.take()
+            && let Some(route) = self.ai_preferences.route()
+        {
+            let prompt = format!(
+                "The user typed this in their own language. It may be any language and it is not a shell command: \"{line}\". Understand the meaning and reply with one fenced block that contains only the safest matching shell command. Do not run it."
+            );
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ctx = ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("nerd-phrase".into())
+                .spawn(move || {
+                    let _ = tx.send(ai::request(&route, &prompt));
+                    ctx.request_repaint();
+                });
+            self.phrase_job = Some(rx);
         }
         let ready = self
             .phrase_job
@@ -318,12 +317,17 @@ impl TerminalApp {
             });
         if let Some(result) = ready {
             self.phrase_job = None;
-            if let Ok(answer) = result {
-                if let Some(command) = ai::suggested_command(&answer) {
-                    self.insert_command(command);
-                }
+            if let Ok(answer) = result
+                && let Some(command) = ai::suggested_command(&answer)
+            {
+                self.insert_command(command);
             }
         }
+    }
+
+    fn queue_run(&mut self, command: String) {
+        self.pending_reason = ai::gate(&command);
+        self.pending_run = Some(command);
     }
 
     fn finish_run(&mut self, command: String) {
@@ -349,10 +353,10 @@ impl TerminalApp {
 
     fn insert_command(&mut self, command: String) {
         let tab = &mut self.tabs[self.active];
-        if let Some(session) = &tab.session {
-            if let Err(error) = session.paste(&command) {
-                tab.error = Some(format!("Could not insert the command: {error:#}"));
-            }
+        if let Some(session) = &tab.session
+            && let Err(error) = session.paste(&command)
+        {
+            tab.error = Some(format!("Could not insert the command: {error:#}"));
         }
     }
 
@@ -660,17 +664,20 @@ impl eframe::App for TerminalApp {
         if searching || modal_open {
             events.clear();
         }
-        let terminal_rect = egui::CentralPanel::default().frame(
-            Frame::new()
-                .fill(if use_sidebar {
-                    palette.workspace
-                } else {
-                    palette.terminal
-                })
-                .inner_margin(if use_sidebar { 16 } else { 0 }),
-        )
-        .show(ctx, |ui| ui.max_rect());
-        if let Some(overlay) = self.status_overlay(ctx, palette, use_sidebar, terminal_rect.response.rect) {
+        let terminal_rect = egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(if use_sidebar {
+                        palette.workspace
+                    } else {
+                        palette.terminal
+                    })
+                    .inner_margin(if use_sidebar { 16 } else { 0 }),
+            )
+            .show(ctx, |ui| ui.max_rect());
+        if let Some(overlay) =
+            self.status_overlay(ctx, palette, use_sidebar, terminal_rect.response.rect)
+        {
             events.retain(|event| !matches!(event, Event::PointerButton { pos, pressed: true, .. } if overlay.contains(*pos)));
         }
         egui::CentralPanel::default()

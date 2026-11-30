@@ -36,9 +36,9 @@ Nerd is open source under the [MIT license](LICENSE). The glasses icon is origin
 
 **Work with the text.** Drag to select. Double-click a word, triple-click a line, or select all visible text. Copy and paste from the keyboard or the right-click menu. A long paste shows a preview and starts on Cancel, so an accidental Enter does not send it. Click in the grid to move the cursor. Search the scrollback, and jump back to the latest output.
 
-**Find a file or folder by name.** The file search looks for the name you type. On macOS it asks Spotlight, and it can limit the list to files or folders.
+**Find a file or folder by name.** The file search looks for the name you type. On macOS it asks Spotlight, and it can limit the list to files or folders. Prefix a query with `/ai ` for a natural-language search. Nerd shows the query and asks before sending it to the configured AI provider.
 
-**Ask AI when you want to.** Ask AI is off until you turn it on. You can use Ollama on this machine, or paste a key for a provider you choose. Nerd shows the text it will send. It does not run a command until you approve it. You can select and copy the answer.
+**Ask AI when you want to.** Ask AI is off until you turn it on. You can use Ollama on this machine, or paste a key for a provider you choose. Nerd shows the text it will send. Every suggested command waits for your approval before it runs. You can select and copy the answer.
 
 **Change how it looks.** Light and dark appearance, text size, and cursor style are saved on this computer. A session list sits beside the terminal. Hide it when you want the shell to fill the window. A command palette and the shortcut list are in the app.
 
