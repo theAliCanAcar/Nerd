@@ -14,8 +14,6 @@ pub(super) struct TerminalInput<'a> {
     pub(super) error: &'a mut Option<String>,
     pub(super) used: &'a mut bool,
     pub(super) draft: &'a mut String,
-    pub(super) phrase: &'a mut Option<String>,
-    pub(super) can_convert: bool,
 }
 
 impl TerminalInput<'_> {
@@ -53,6 +51,7 @@ impl TerminalInput<'_> {
                         *self.focus_cancel = true;
                         break;
                     }
+                    self.draft.push_str(text);
                     self.session.paste(text)
                 }
                 Event::Text(text) if self.writable => {
@@ -109,20 +108,6 @@ impl TerminalInput<'_> {
                     let Some((key, mods)) = input::terminal_key(*key, *modifiers) else {
                         continue;
                     };
-                    if key == TermKey::Enter
-                        && !mods.ctrl
-                        && !mods.alt
-                        && self.can_convert
-                        && self.phrase.is_none()
-                        && ai::looks_like_prose(self.draft)
-                    {
-                        let line = std::mem::take(self.draft);
-                        let erasures = vec![0x7f; line.chars().count()];
-                        let _ = self.session.write(&erasures);
-                        *self.phrase = Some(line);
-                        *self.used = true;
-                        continue;
-                    }
                     if key == TermKey::Backspace {
                         self.draft.pop();
                     } else if key == TermKey::Enter {
@@ -164,7 +149,9 @@ impl TerminalInput<'_> {
                         *self.selecting = false;
                     } else if !pressed {
                         let click = *self.selecting
-                            && self.selection.is_some_and(|selection| selection.anchor == selection.end)
+                            && self
+                                .selection
+                                .is_some_and(|selection| selection.anchor == selection.end)
                             && matches!(button, MouseButton::Left);
                         *self.mouse_button = None;
                         *self.selecting = false;
@@ -173,14 +160,19 @@ impl TerminalInput<'_> {
                             self.move_caret(cell);
                         }
                     } else if matches!(button, MouseButton::Left) {
-                        let triple = ctx.input(|i| i.pointer.button_triple_clicked(PointerButton::Primary));
-                        let double = ctx.input(|i| i.pointer.button_double_clicked(PointerButton::Primary));
+                        let triple =
+                            ctx.input(|i| i.pointer.button_triple_clicked(PointerButton::Primary));
+                        let double =
+                            ctx.input(|i| i.pointer.button_double_clicked(PointerButton::Primary));
                         *self.selection = Some(if triple {
                             grid::line_selection(snapshot, cell.0)
                         } else if double {
                             grid::word_selection(snapshot, cell)
                         } else {
-                            Selection { anchor: cell, end: cell }
+                            Selection {
+                                anchor: cell,
+                                end: cell,
+                            }
                         });
                         *self.selecting = !triple && !double;
                     }
@@ -218,6 +210,9 @@ impl TerminalInput<'_> {
                     let lines = (*self.wheel as i32).clamp(-32, 32);
                     *self.wheel -= lines as f32;
                     if lines != 0 {
+                        changed = true;
+                    }
+                    if lines != 0 {
                         let mouse = if lines > 0 {
                             MouseEvent::WheelUp
                         } else {
@@ -241,7 +236,12 @@ impl TerminalInput<'_> {
             *self.selection = None;
             *self.selecting = false;
             *self.used = true;
-            self.session.scroll_to_bottom();
+            // key() and paste() already jump to the live screen. A second
+            // round trip here waited on a full grid copy for every character.
+            let jumped = matches!(event, Event::Key { .. } | Event::Paste(_));
+            if !jumped && snapshot.scrollback_offset > 0 {
+                self.session.scroll_to_bottom();
+            }
             if let Err(error) = result {
                 *self.error = Some(format!("Could not write to the shell: {error:#}"));
             }

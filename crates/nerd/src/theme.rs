@@ -9,7 +9,7 @@ pub fn emphasis(size: f32) -> FontId {
 }
 
 pub const FONT_SIZE: f32 = 15.0;
-pub const MIN_FONT_SIZE: f32 = 9.0;
+pub const MIN_FONT_SIZE: f32 = 13.0;
 pub const MAX_FONT_SIZE: f32 = 32.0;
 
 const THEME_KEY: &str = "appearance.theme";
@@ -77,24 +77,24 @@ const fn hex(rgb: u32) -> Color32 {
 }
 
 const DARK: Palette = Palette {
-    chrome: hex(0x202726),
-    sidebar: hex(0x171e1d),
-    workspace: hex(0x191f1e),
-    terminal: hex(0x111716),
-    foreground: hex(0xe9ece8),
-    muted: hex(0xa5ada6),
-    border: hex(0x36443e),
-    accent: hex(0x8cd6b9),
-    accent_surface: hex(0x233c32),
-    selection: hex(0x295644),
-    error: hex(0xf2a198),
-    warning_surface: hex(0x372c22),
-    action: hex(0x9adcbf),
-    action_text: hex(0x102219),
+    chrome: hex(0x171d1b),
+    sidebar: hex(0x111715),
+    workspace: hex(0x202725),
+    terminal: hex(0x0d1311),
+    foreground: hex(0xebf1ed),
+    muted: hex(0x9ba9a2),
+    border: hex(0x2a3933),
+    accent: hex(0x78d9c3),
+    accent_surface: hex(0x203a33),
+    selection: hex(0x285443),
+    error: hex(0xf29b91),
+    warning_surface: hex(0x332a1e),
+    action: hex(0x78dcc4),
+    action_text: hex(0x10221d),
     ansi: [
         hex(0x111716),
         hex(0xec897f),
-        hex(0x8bcea7),
+        hex(0x78d9a8),
         hex(0xe0c990),
         hex(0x8aaff0),
         hex(0xcaa6d9),
@@ -102,7 +102,7 @@ const DARK: Palette = Palette {
         hex(0xd5dbd6),
         hex(0x929d95),
         hex(0xffa199),
-        hex(0xa3e5bb),
+        hex(0x9ce8bb),
         hex(0xf6dda4),
         hex(0xa9c5fc),
         hex(0xdec0e9),
@@ -112,24 +112,24 @@ const DARK: Palette = Palette {
 };
 
 const LIGHT: Palette = Palette {
-    chrome: hex(0xfcfcf9),
-    sidebar: hex(0xf0f2ed),
-    workspace: hex(0xf4f5f0),
-    terminal: hex(0xfcfcfb),
-    foreground: hex(0x1a1a17),
-    muted: hex(0x646961),
-    border: hex(0xdce2d9),
-    accent: hex(0x1f6f5c),
-    accent_surface: hex(0xeaf2ef),
-    selection: hex(0xcce5d9),
+    chrome: hex(0xf8faf8),
+    sidebar: hex(0xf0f4f1),
+    workspace: hex(0xe8efeb),
+    terminal: hex(0xfffefa),
+    foreground: hex(0x19221e),
+    muted: hex(0x5f6f67),
+    border: hex(0xd5e0da),
+    accent: hex(0x198b64),
+    accent_surface: hex(0xe2f3ec),
+    selection: hex(0xbfe5d4),
     error: hex(0xab392e),
     warning_surface: hex(0xfaefe1),
-    action: hex(0x165746),
-    action_text: hex(0xf8fffb),
+    action: hex(0x198b64),
+    action_text: hex(0xffffff),
     ansi: [
         hex(0x252522),
         hex(0xad3731),
-        hex(0x286e4a),
+        hex(0x1c8055),
         hex(0x80580f),
         hex(0x2a58a0),
         hex(0x793c8d),
@@ -137,7 +137,7 @@ const LIGHT: Palette = Palette {
         hex(0x626762),
         hex(0x646b65),
         hex(0xb73737),
-        hex(0x13724b),
+        hex(0x138254),
         hex(0x846320),
         hex(0x2b5eaf),
         hex(0x8b408a),
@@ -195,8 +195,8 @@ pub fn configure(ctx: &Context) {
         style
             .text_styles
             .insert(egui::TextStyle::Heading, emphasis(21.0));
-        style.spacing.button_padding = egui::vec2(10.0, 6.0);
-        style.spacing.item_spacing.y = 6.0;
+        style.spacing.button_padding = egui::vec2(12.0, 8.0);
+        style.spacing.item_spacing.y = 8.0;
     });
     for (theme, base, palette) in [
         (egui::Theme::Dark, Visuals::dark(), &DARK),
@@ -214,9 +214,9 @@ pub fn configure(ctx: &Context) {
         visuals.error_fg_color = palette.error;
         visuals.window_stroke = Stroke::new(1.0, palette.border);
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, palette.border);
-        visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(4);
-        visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(4);
-        visuals.widgets.active.corner_radius = egui::CornerRadius::same(4);
+        visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
+        visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
+        visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);
         visuals.widgets.inactive.bg_fill = palette.chrome;
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, palette.border);
         visuals.widgets.hovered.bg_fill = palette.accent_surface;

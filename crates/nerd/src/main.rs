@@ -5,8 +5,8 @@ mod app;
 mod chrome;
 mod commands;
 mod grid;
-mod labs;
 mod input;
+mod labs;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 mod theme;
@@ -26,8 +26,8 @@ fn main() -> eframe::Result {
             .unwrap_or_else(|_| egui::IconData::default());
     let viewport = ViewportBuilder::default()
         .with_app_id("com.github.thealicanacar.nerd")
-        .with_inner_size([1020.0, 650.0])
-        .with_min_inner_size([420.0, 260.0])
+        .with_inner_size([1180.0, 760.0])
+        .with_min_inner_size([760.0, 520.0])
         .with_icon(icon);
 
     eframe::run_native(

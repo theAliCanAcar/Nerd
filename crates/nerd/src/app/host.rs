@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -24,7 +24,7 @@ pub(super) trait Shell: Send + Sync {
     fn focus(&self, focused: bool) -> Result<()>;
     fn write(&self, bytes: &[u8]) -> Result<()>;
     fn paste(&self, text: &str) -> Result<()>;
-    fn snapshot(&self) -> Snapshot;
+    fn snapshot(&self) -> Arc<Snapshot>;
     fn resize_with_cell_size(
         &self,
         cols: u16,
@@ -59,8 +59,8 @@ impl Shell for Session {
     fn paste(&self, text: &str) -> Result<()> {
         Session::paste(self, text)
     }
-    fn snapshot(&self) -> Snapshot {
-        Session::snapshot(self)
+    fn snapshot(&self) -> Arc<Snapshot> {
+        Arc::new(Session::snapshot(self))
     }
     fn resize_with_cell_size(
         &self,
@@ -113,7 +113,7 @@ struct Client {
     next: AtomicU64,
     writer: Mutex<Box<dyn Write + Send>>,
     pending: Mutex<HashMap<u64, Sender<Value>>>,
-    snaps: Mutex<HashMap<u64, Snapshot>>,
+    snaps: Mutex<HashMap<u64, Arc<Snapshot>>>,
     repaint: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -179,7 +179,10 @@ impl HostClient {
             "rows": rows,
             "cwd": cwd.map(|path| path.to_string_lossy()),
         }))?;
-        let sid = reply.get("sid").and_then(Value::as_u64).context("session id")?;
+        let sid = reply
+            .get("sid")
+            .and_then(Value::as_u64)
+            .context("session id")?;
         store_snap(&self.inner, sid, &reply);
         Ok(Arc::new(RemoteSession {
             sid,
@@ -199,7 +202,11 @@ impl HostClient {
             .flatten()
             .filter_map(Value::as_u64)
         {
-            if self.inner.call(json!({"op": "attach", "sid": sid})).is_err() {
+            if self
+                .inner
+                .call(json!({"op": "attach", "sid": sid}))
+                .is_err()
+            {
                 continue;
             }
             shells.push(Arc::new(RemoteSession {
@@ -244,7 +251,10 @@ impl Client {
                 if value.get("ok").and_then(Value::as_bool) == Some(false) {
                     bail!(
                         "{}",
-                        value.get("error").and_then(Value::as_str).unwrap_or("host error")
+                        value
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("host error")
                     );
                 }
                 Ok(value)
@@ -279,42 +289,65 @@ fn read_host(stream: impl std::io::Read + Send, client: Arc<Client>) {
             }
             continue;
         }
-        if let Some(id) = value.get("id").and_then(Value::as_u64) {
-            if let Some(tx) = client.pending.lock().expect("pending").remove(&id) {
-                let _ = tx.send(value);
-            }
+        if let Some(id) = value.get("id").and_then(Value::as_u64)
+            && let Some(tx) = client.pending.lock().expect("pending").remove(&id)
+        {
+            let _ = tx.send(value);
         }
     }
 }
 
 fn store_snap(client: &Client, sid: u64, value: &Value) {
     if let Some(snap) = value.get("snap").and_then(parse_snapshot) {
-        client.snaps.lock().expect("snaps").insert(sid, snap);
+        client
+            .snaps
+            .lock()
+            .expect("snaps")
+            .insert(sid, Arc::new(snap));
     }
+}
+
+fn wake_push() {
+    let (lock, cond) = push_gate();
+    let _guard = lock.lock().expect("push gate");
+    cond.notify_one();
+}
+
+fn push_gate() -> &'static (Mutex<()>, Condvar) {
+    use std::sync::OnceLock;
+    static GATE: OnceLock<(Mutex<()>, Condvar)> = OnceLock::new();
+    GATE.get_or_init(|| (Mutex::new(()), Condvar::new()))
 }
 
 impl Shell for RemoteSession {
     fn focus(&self, focused: bool) -> Result<()> {
-        self.client.call(json!({"op": "focus", "sid": self.sid, "focused": focused})).map(|_| ())
+        self.client
+            .send(json!({"op": "focus", "sid": self.sid, "focused": focused}))
     }
     fn write(&self, bytes: &[u8]) -> Result<()> {
+        // Fire-and-forget: the host streams snapshots back via the read loop,
+        // which stores them and triggers a repaint. Blocking here for a reply
+        // added 1–2s of latency to every keystroke.
         self.client
-            .call(json!({"op": "write", "sid": self.sid, "bytes": bytes}))
-            .map(|_| ())
+            .send(json!({"op": "write", "sid": self.sid, "bytes": bytes}))?;
+        Ok(())
     }
     fn paste(&self, text: &str) -> Result<()> {
-        self.client
-            .call(json!({"op": "paste", "sid": self.sid, "text": text}))
-            .map(|_| ())
+        let reply = self
+            .client
+            .call(json!({"op": "paste", "sid": self.sid, "text": text}))?;
+        store_snap(&self.client, self.sid, &reply);
+        (self.client.repaint)();
+        Ok(())
     }
-    fn snapshot(&self) -> Snapshot {
+    fn snapshot(&self) -> Arc<Snapshot> {
         self.client
             .snaps
             .lock()
             .expect("snaps")
             .get(&self.sid)
             .cloned()
-            .unwrap_or_else(blank_snapshot)
+            .unwrap_or_else(|| Arc::new(blank_snapshot()))
     }
     fn resize_with_cell_size(
         &self,
@@ -338,14 +371,14 @@ impl Shell for RemoteSession {
         self.snapshot().exited
     }
     fn scroll(&self, lines: i32) {
-        if let Ok(reply) = self.client.call(json!({"op": "scroll", "sid": self.sid, "lines": lines})) {
-            store_snap(&self.client, self.sid, &reply);
+        if lines != 0 {
+            let _ = self
+                .client
+                .send(json!({"op": "scroll", "sid": self.sid, "lines": lines}));
         }
     }
     fn scroll_to_bottom(&self) {
-        if let Ok(reply) = self.client.call(json!({"op": "bottom", "sid": self.sid})) {
-            store_snap(&self.client, self.sid, &reply);
-        }
+        let _ = self.client.send(json!({"op": "bottom", "sid": self.sid}));
     }
     fn copy(&self, start: (usize, usize), end: (usize, usize)) -> String {
         self.client
@@ -356,7 +389,12 @@ impl Shell for RemoteSession {
                 "end": [end.0, end.1],
             }))
             .ok()
-            .and_then(|value| value.get("text").and_then(Value::as_str).map(str::to_string))
+            .and_then(|value| {
+                value
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .unwrap_or_default()
     }
     fn find(&self, query: &str) -> Vec<SearchMatch> {
@@ -367,21 +405,19 @@ impl Shell for RemoteSession {
             .unwrap_or_default()
     }
     fn seek(&self, offset: usize) {
-        if let Ok(reply) = self.client.call(json!({"op": "seek", "sid": self.sid, "offset": offset})) {
-            store_snap(&self.client, self.sid, &reply);
-        }
+        let _ = self
+            .client
+            .send(json!({"op": "seek", "sid": self.sid, "offset": offset}));
     }
     fn key(&self, key: Key, modifiers: Modifiers) -> Result<()> {
-        self.client
-            .call(json!({
-                "op": "key",
-                "sid": self.sid,
-                "key": key_value(key),
-                "shift": modifiers.shift,
-                "alt": modifiers.alt,
-                "ctrl": modifiers.ctrl,
-            }))
-            .map(|_| ())
+        self.client.send(json!({
+            "op": "key",
+            "sid": self.sid,
+            "key": key_value(key),
+            "shift": modifiers.shift,
+            "alt": modifiers.alt,
+            "ctrl": modifiers.ctrl,
+        }))
     }
     fn mouse(
         &self,
@@ -390,7 +426,12 @@ impl Shell for RemoteSession {
         col: usize,
         modifiers: Modifiers,
     ) -> Result<bool> {
-        let reply = self.client.call(json!({
+        let view = self.snapshot();
+        let wheel = matches!(event, MouseEvent::WheelUp | MouseEvent::WheelDown);
+        if !(view.mouse_mode || view.alt_scroll && wheel) {
+            return Ok(false);
+        }
+        self.client.send(json!({
             "op": "mouse",
             "sid": self.sid,
             "event": mouse_value(event),
@@ -400,7 +441,7 @@ impl Shell for RemoteSession {
             "alt": modifiers.alt,
             "ctrl": modifiers.ctrl,
         }))?;
-        Ok(reply.get("handled").and_then(Value::as_bool).unwrap_or(false))
+        Ok(true)
     }
     fn end(&self) {
         let _ = self.client.call(json!({"op": "end", "sid": self.sid}));
@@ -419,6 +460,8 @@ fn blank_snapshot() -> Snapshot {
         exit_code: None,
         history_size: 0,
         scrollback_offset: 0,
+        mouse_mode: false,
+        alt_scroll: false,
     }
 }
 
@@ -426,7 +469,7 @@ struct Slot {
     session: Session,
     dirty: Arc<AtomicBool>,
     generation: AtomicU64,
-    latest: Mutex<Option<Snapshot>>,
+    latest: Mutex<Option<Arc<Snapshot>>>,
     refresh: Mutex<()>,
 }
 
@@ -459,7 +502,9 @@ fn run_server() -> Result<()> {
 
 #[cfg(unix)]
 fn handle_client(stream: std::os::unix::net::UnixStream) {
-    let Ok(write) = stream.try_clone() else { return };
+    let Ok(write) = stream.try_clone() else {
+        return;
+    };
     let write = Arc::new(Mutex::new(write));
     let subscribed: Arc<Mutex<HashMap<u64, u64>>> = Arc::new(Mutex::new(HashMap::new()));
     let alive = Arc::new(AtomicBool::new(true));
@@ -473,8 +518,9 @@ fn handle_client(stream: std::os::unix::net::UnixStream) {
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        let expects_reply = value.get("id").is_some();
         let reply = dispatch(&value, &subscribed);
-        if let Ok(mut writer) = write.lock() {
+        if expects_reply && let Ok(mut writer) = write.lock() {
             let _ = serde_json::to_writer(&mut *writer, &reply);
             let _ = writer.write_all(b"\n");
             let _ = writer.flush();
@@ -489,7 +535,11 @@ fn push_snapshots(
     alive: Arc<AtomicBool>,
 ) {
     while alive.load(Ordering::Relaxed) {
-        thread::sleep(Duration::from_millis(16));
+        let (lock, cond) = push_gate();
+        let guard = lock.lock().expect("push gate");
+        let _ = cond
+            .wait_timeout(guard, Duration::from_millis(12))
+            .expect("push wait");
         let ids: Vec<(u64, u64)> = subscribed
             .lock()
             .expect("subscribed")
@@ -507,7 +557,10 @@ fn push_snapshots(
             let Some(snap) = slot.latest.lock().expect("latest").clone() else {
                 continue;
             };
-            subscribed.lock().expect("subscribed").insert(sid, generation);
+            subscribed
+                .lock()
+                .expect("subscribed")
+                .insert(sid, generation);
             let message = json!({"op": "snap", "sid": sid, "snap": snapshot_value(&snap)});
             let Ok(mut writer) = write.lock() else { return };
             if serde_json::to_writer(&mut *writer, &message).is_err()
@@ -530,9 +583,9 @@ fn try_connect(repaint: &(impl Fn() + Send + Sync + Clone + 'static)) -> Option<
 fn publish(slot: &Slot) -> u64 {
     let _guard = slot.refresh.lock().expect("refresh");
     if slot.dirty.swap(false, Ordering::AcqRel) {
-        let mut snap = slot.session.snapshot();
+        let mut snap = Arc::new(slot.session.snapshot());
         if slot.dirty.swap(false, Ordering::AcqRel) {
-            snap = slot.session.snapshot();
+            snap = Arc::new(slot.session.snapshot());
         }
         *slot.latest.lock().expect("latest") = Some(snap);
         slot.generation.fetch_add(1, Ordering::Relaxed) + 1
@@ -556,7 +609,12 @@ fn dispatch(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Value {
 fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value> {
     match value.get("op").and_then(Value::as_str).unwrap_or("") {
         "list" => {
-            let mut ids: Vec<u64> = sessions().lock().expect("sessions").keys().copied().collect();
+            let mut ids: Vec<u64> = sessions()
+                .lock()
+                .expect("sessions")
+                .keys()
+                .copied()
+                .collect();
             ids.sort_unstable();
             Ok(json!({"sessions": ids}))
         }
@@ -572,6 +630,7 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
             let flag = Arc::clone(&dirty);
             let session = Session::spawn(cols.max(2), rows.max(1), cwd.as_deref(), move || {
                 flag.store(true, Ordering::Relaxed);
+                wake_push();
             })?;
             let sid = next_sid();
             let slot = Arc::new(Slot {
@@ -581,12 +640,18 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
                 latest: Mutex::new(None),
                 refresh: Mutex::new(()),
             });
-            sessions().lock().expect("sessions").insert(sid, slot.clone());
+            sessions()
+                .lock()
+                .expect("sessions")
+                .insert(sid, slot.clone());
             subscribed.lock().expect("subscribed").insert(sid, 0);
             let generation = publish(&slot);
-            subscribed.lock().expect("subscribed").insert(sid, generation);
+            subscribed
+                .lock()
+                .expect("subscribed")
+                .insert(sid, generation);
             let snap = slot.latest.lock().expect("latest").clone();
-            Ok(json!({"sid": sid, "snap": snap.as_ref().map(snapshot_value)}))
+            Ok(json!({"sid": sid, "snap": snap.as_ref().map(|snap| snapshot_value(snap))}))
         }
         "attach" => {
             let sid = sid(value)?;
@@ -617,15 +682,23 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
                 .filter_map(Value::as_u64)
                 .map(|byte| byte as u8)
                 .collect::<Vec<_>>();
-            slot(value)?.session.write(&bytes)?;
+            let slot = slot(value)?;
+            slot.session.write(&bytes)?;
+            mark_dirty(&slot);
             Ok(json!({}))
         }
         "paste" => {
-            slot(value)?.session.paste(value.get("text").and_then(Value::as_str).unwrap_or(""))?;
+            let slot = slot(value)?;
+            slot.session
+                .paste(value.get("text").and_then(Value::as_str).unwrap_or(""))?;
+            mark_dirty(&slot);
             Ok(json!({}))
         }
         "key" => {
-            slot(value)?.session.key(parse_key(value.get("key"))?, modifiers(value))?;
+            let slot = slot(value)?;
+            slot.session
+                .key(parse_key(value.get("key"))?, modifiers(value))?;
+            mark_dirty(&slot);
             Ok(json!({}))
         }
         "mouse" => {
@@ -638,32 +711,42 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
             Ok(json!({"handled": handled}))
         }
         "resize" => {
-            slot(value)?.session.resize_with_cell_size(
+            let slot = slot(value)?;
+            slot.session.resize_with_cell_size(
                 number(value, "cols") as u16,
                 number(value, "rows") as u16,
                 number(value, "cell_width") as u16,
                 number(value, "cell_height") as u16,
             )?;
+            mark_dirty(&slot);
             Ok(json!({}))
         }
         "scroll" => {
             let slot = slot(value)?;
             let lines = value.get("lines").and_then(Value::as_i64).unwrap_or(0) as i32;
             slot.session.scroll(lines);
-            Ok(view_of(&slot))
+            mark_dirty(&slot);
+            Ok(json!({}))
         }
         "bottom" => {
             let slot = slot(value)?;
             slot.session.scroll_to_bottom();
-            Ok(view_of(&slot))
+            mark_dirty(&slot);
+            Ok(json!({}))
         }
         "seek" => {
             let slot = slot(value)?;
             slot.session.seek(number(value, "offset") as usize);
-            Ok(view_of(&slot))
+            mark_dirty(&slot);
+            Ok(json!({}))
         }
         "focus" => {
-            slot(value)?.session.focus(value.get("focused").and_then(Value::as_bool).unwrap_or(false))?;
+            slot(value)?.session.focus(
+                value
+                    .get("focused")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            )?;
             Ok(json!({}))
         }
         "copy" => {
@@ -673,7 +756,9 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
             Ok(json!({"text": text}))
         }
         "find" => {
-            let matches = slot(value)?.session.find(value.get("query").and_then(Value::as_str).unwrap_or(""));
+            let matches = slot(value)?
+                .session
+                .find(value.get("query").and_then(Value::as_str).unwrap_or(""));
             let matches = matches
                 .into_iter()
                 .map(|item| {
@@ -691,9 +776,9 @@ fn handle(value: &Value, subscribed: &Mutex<HashMap<u64, u64>>) -> Result<Value>
     }
 }
 
-fn view_of(slot: &Slot) -> Value {
-    slot.dirty.store(true, Ordering::Relaxed);
-    json!({"snap": snapshot_value(&slot.session.snapshot())})
+fn mark_dirty(slot: &Slot) {
+    slot.dirty.store(true, Ordering::Release);
+    wake_push();
 }
 
 fn slot(value: &Value) -> Result<Arc<Slot>> {
@@ -707,7 +792,10 @@ fn slot(value: &Value) -> Result<Arc<Slot>> {
 }
 
 fn sid(value: &Value) -> Result<u64> {
-    value.get("sid").and_then(Value::as_u64).context("session id")
+    value
+        .get("sid")
+        .and_then(Value::as_u64)
+        .context("session id")
 }
 
 fn number(value: &Value, key: &str) -> u64 {
@@ -761,7 +849,9 @@ fn parse_key(value: Option<&Value>) -> Result<Key> {
                 .and_then(|text| text.chars().next())
                 .unwrap_or(' '),
         )),
-        "fn" => Ok(Key::Function(value.get("n").and_then(Value::as_u64).unwrap_or(1) as u8)),
+        "fn" => Ok(Key::Function(
+            value.get("n").and_then(Value::as_u64).unwrap_or(1) as u8,
+        )),
         "up" => Ok(Key::Up),
         "down" => Ok(Key::Down),
         "left" => Ok(Key::Left),
@@ -800,7 +890,10 @@ fn button_name(button: MouseButton) -> &'static str {
 
 fn parse_mouse(value: Option<&Value>) -> Result<MouseEvent> {
     let value = value.context("mouse")?;
-    let button = value.get("button").and_then(Value::as_str).and_then(parse_button);
+    let button = value
+        .get("button")
+        .and_then(Value::as_str)
+        .and_then(parse_button);
     match value.get("kind").and_then(Value::as_str).unwrap_or("") {
         "press" => Ok(MouseEvent::Press(button.unwrap_or(MouseButton::Left))),
         "release" => Ok(MouseEvent::Release(button.unwrap_or(MouseButton::Left))),
@@ -831,25 +924,64 @@ fn snapshot_value(snap: &Snapshot) -> Value {
         "exit_code": snap.exit_code,
         "history": snap.history_size,
         "offset": snap.scrollback_offset,
-        "cells": snap.cells.iter().map(cell_value).collect::<Vec<_>>(),
+        "mouse": snap.mouse_mode,
+        "alt_scroll": snap.alt_scroll,
+        "runs": cell_runs(&snap.cells),
     })
 }
 
-fn cell_value(cell: &Cell) -> Value {
-    json!([
-        cell.text,
-        color_value(cell.fg),
-        color_value(cell.bg),
-        cell.bold,
-        cell.italic,
-        cell.underline,
-        cell.inverse,
-        cell.dim,
-        cell.hidden,
-        cell.strikeout,
-        cell.wide,
-        cell.spacer,
-    ])
+fn cell_runs(cells: &[Cell]) -> Vec<Value> {
+    let mut runs = Vec::new();
+    let mut index = 0;
+    while index < cells.len() {
+        let kind = cells[index].text.chars().count();
+        let style = cell_style(&cells[index]);
+        let start = index;
+        let mut text = String::new();
+        while index < cells.len()
+            && cell_style(&cells[index]) == style
+            && cells[index].text.chars().count() == kind
+            && kind < 2
+        {
+            text.push_str(&cells[index].text);
+            index += 1;
+        }
+        if index == start {
+            text.push_str(&cells[index].text);
+            index += 1;
+        }
+        let cell = &cells[start];
+        runs.push(json!([
+            index - start,
+            text,
+            color_value(cell.fg),
+            color_value(cell.bg),
+            style
+        ]));
+    }
+    runs
+}
+
+const BOLD: u16 = 1;
+const ITALIC: u16 = 2;
+const UNDERLINE: u16 = 4;
+const INVERSE: u16 = 8;
+const DIM: u16 = 16;
+const HIDDEN: u16 = 32;
+const STRIKEOUT: u16 = 64;
+const WIDE: u16 = 128;
+const SPACER: u16 = 256;
+
+fn cell_style(cell: &Cell) -> u16 {
+    u16::from(cell.bold)
+        | (u16::from(cell.italic) << 1)
+        | (u16::from(cell.underline) << 2)
+        | (u16::from(cell.inverse) << 3)
+        | (u16::from(cell.dim) << 4)
+        | (u16::from(cell.hidden) << 5)
+        | (u16::from(cell.strikeout) << 6)
+        | (u16::from(cell.wide) << 7)
+        | (u16::from(cell.spacer) << 8)
 }
 
 fn color_value(color: Color) -> String {
@@ -871,12 +1003,18 @@ fn shape_name(shape: CursorShape) -> &'static str {
 }
 
 fn parse_snapshot(value: &Value) -> Option<Snapshot> {
-    let cells = value
-        .get("cells")?
-        .as_array()?
-        .iter()
-        .map(parse_cell)
-        .collect::<Option<Vec<_>>>()?;
+    let cols = value.get("cols").and_then(Value::as_u64).unwrap_or(80) as usize;
+    let rows = value.get("rows").and_then(Value::as_u64).unwrap_or(24) as usize;
+    let cells = if let Some(runs) = value.get("runs").and_then(Value::as_array) {
+        parse_runs(runs)?
+    } else {
+        value
+            .get("cells")?
+            .as_array()?
+            .iter()
+            .map(parse_cell)
+            .collect::<Option<Vec<_>>>()?
+    };
     let cursor = value.get("cursor").and_then(|cursor| {
         let pair = cursor.as_array()?;
         Some((
@@ -885,23 +1023,94 @@ fn parse_snapshot(value: &Value) -> Option<Snapshot> {
         ))
     });
     Some(Snapshot {
-        cols: value.get("cols").and_then(Value::as_u64).unwrap_or(80) as usize,
-        rows: value.get("rows").and_then(Value::as_u64).unwrap_or(24) as usize,
+        cols,
+        rows,
         cells,
         cursor,
-        cursor_shape: parse_shape(value.get("shape").and_then(Value::as_str).unwrap_or("block")),
-        title: value.get("title").and_then(Value::as_str).map(str::to_string),
-        exited: value.get("exited").and_then(Value::as_bool).unwrap_or(false),
-        exit_code: value.get("exit_code").and_then(Value::as_i64).map(|code| code as i32),
+        cursor_shape: parse_shape(
+            value
+                .get("shape")
+                .and_then(Value::as_str)
+                .unwrap_or("block"),
+        ),
+        title: value
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        exited: value
+            .get("exited")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        exit_code: value
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .map(|code| code as i32),
         history_size: value.get("history").and_then(Value::as_u64).unwrap_or(0) as usize,
         scrollback_offset: value.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize,
+        mouse_mode: value.get("mouse").and_then(Value::as_bool).unwrap_or(false),
+        alt_scroll: value
+            .get("alt_scroll")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
+}
+
+fn parse_runs(runs: &[Value]) -> Option<Vec<Cell>> {
+    let mut cells = Vec::new();
+    for run in runs {
+        let items = run.as_array()?;
+        let count = items.first()?.as_u64()? as usize;
+        let text = items.get(1)?.as_str().unwrap_or("");
+        let fg = parse_color(items.get(2).and_then(Value::as_str).unwrap_or("d"));
+        let bg = parse_color(items.get(3).and_then(Value::as_str).unwrap_or("d"));
+        let style = items.get(4)?.as_u64()? as u16;
+        let chars: Vec<char> = text.chars().collect();
+        if count == 1 && chars.len() != 1 {
+            cells.push(styled_cell(text.to_string(), fg, bg, style));
+            continue;
+        }
+        if chars.len() == count {
+            for ch in chars {
+                cells.push(styled_cell(ch.to_string(), fg, bg, style));
+            }
+            continue;
+        }
+        if text.is_empty() {
+            for _ in 0..count {
+                cells.push(styled_cell(String::new(), fg, bg, style));
+            }
+            continue;
+        }
+        return None;
+    }
+    Some(cells)
+}
+
+fn styled_cell(text: String, fg: Color, bg: Color, style: u16) -> Cell {
+    Cell {
+        text,
+        fg,
+        bg,
+        bold: style & BOLD != 0,
+        italic: style & ITALIC != 0,
+        underline: style & UNDERLINE != 0,
+        inverse: style & INVERSE != 0,
+        dim: style & DIM != 0,
+        hidden: style & HIDDEN != 0,
+        strikeout: style & STRIKEOUT != 0,
+        wide: style & WIDE != 0,
+        spacer: style & SPACER != 0,
+    }
 }
 
 fn parse_cell(value: &Value) -> Option<Cell> {
     let items = value.as_array()?;
     Some(Cell {
-        text: items.first().and_then(Value::as_str).unwrap_or("").to_string(),
+        text: items
+            .first()
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         fg: parse_color(items.get(1).and_then(Value::as_str).unwrap_or("d")),
         bg: parse_color(items.get(2).and_then(Value::as_str).unwrap_or("d")),
         bold: flag(items, 3),
@@ -978,7 +1187,9 @@ fn socket_path() -> PathBuf {
 fn spawn_host() {
     use std::os::unix::process::CommandExt;
     use std::process::Command;
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let mut command = Command::new(exe);
     command.arg("--host").stdin(std::process::Stdio::null());
     unsafe {
@@ -992,4 +1203,3 @@ fn spawn_host() {
     }
     let _ = command.spawn();
 }
-

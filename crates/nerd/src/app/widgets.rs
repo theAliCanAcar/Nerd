@@ -19,9 +19,9 @@ pub(super) fn shortcut_list(ui: &mut Ui) {
                 ("Next tab", "⌘⇧]", "Ctrl+Page Down"),
                 ("Find", "⌘F", "Ctrl+Shift+F"),
                 ("Command Palette", "⇧⌘P", "Ctrl+Shift+P"),
-                ("Ask AI", "Shift+Space", "Shift+Space"),
+                ("Ask Nerd!", "Shift+Space", "Shift+Space"),
                 ("Find a file or folder", "⇧⌘Space", "Ctrl+Shift+Space"),
-                ("Ask AI from the menu", "⇧⌘I", "Ctrl+Shift+I"),
+                ("Ask Nerd! from the menu", "⇧⌘I", "Ctrl+Shift+I"),
                 ("Toggle sidebar", "Option+⌘S", "Ctrl+Shift+B"),
                 ("Switch toolbar / shell focus", "⌘⇧F6", "Ctrl+Shift+F6"),
                 ("Copy selection", "⌘C", "Ctrl+Shift+C"),
@@ -46,17 +46,6 @@ pub(super) fn shortcut_list(ui: &mut Ui) {
         });
 }
 
-pub(super) fn icon_button(ui: &mut Ui, symbol: &str, label: &str, enabled: bool) -> egui::Response {
-    let response = ui.add_enabled(
-        enabled,
-        Button::new(symbol)
-            .frame_when_inactive(false)
-            .min_size(egui::vec2(28.0, 28.0)),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-    response.on_hover_text(label)
-}
-
 pub(super) fn chrome_frame(palette: &Palette, margin: Margin) -> Frame {
     Frame::new()
         .fill(palette.chrome)
@@ -64,7 +53,12 @@ pub(super) fn chrome_frame(palette: &Palette, margin: Margin) -> Frame {
         .stroke(Stroke::new(1.0, palette.border))
 }
 
-pub(super) fn exit_card(ui: &mut Ui, rect: egui::Rect, palette: &Palette, code: Option<i32>) -> bool {
+pub(super) fn exit_card(
+    ui: &mut Ui,
+    rect: egui::Rect,
+    palette: &Palette,
+    code: Option<i32>,
+) -> bool {
     let detail = code.map_or_else(
         || "The session has ended.".to_owned(),
         |code| format!("Exit status {code}"),
@@ -72,7 +66,12 @@ pub(super) fn exit_card(ui: &mut Ui, rect: egui::Rect, palette: &Palette, code: 
     terminal_card(ui, rect, palette, "Shell exited", &detail, "Restart shell")
 }
 
-pub(super) fn retry_card(ui: &mut Ui, rect: egui::Rect, palette: &Palette, error: Option<&str>) -> bool {
+pub(super) fn retry_card(
+    ui: &mut Ui,
+    rect: egui::Rect,
+    palette: &Palette,
+    error: Option<&str>,
+) -> bool {
     terminal_card(
         ui,
         rect,
@@ -111,7 +110,6 @@ pub(super) fn terminal_card(
         })
         .inner
 }
-
 
 pub(super) fn shell_quote(path: &str) -> String {
     if path.contains(|ch: char| ch.is_whitespace() || matches!(ch, '\'' | '"' | '\\')) {

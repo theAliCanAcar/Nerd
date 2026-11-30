@@ -13,29 +13,75 @@ pub fn serve_host() {
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nerd_terminal::{Key as TermKey, Modifiers, MouseButton, MouseEvent, SearchMatch, Session};
 use eframe::egui::{
-    self, Align, Button, Context, Event, Frame, ImeEvent, Key, Layout, Margin, Modal,
+    self, Align, Button, Color32, Context, Event, Frame, ImeEvent, Key, Layout, Margin, Modal,
     MouseWheelUnit, PointerButton, RichText, Sense, Stroke, ThemePreference, Ui, Vec2,
     ViewportCommand,
 };
+use nerd_terminal::{Key as TermKey, Modifiers, MouseButton, MouseEvent, SearchMatch, Session};
 
 use crate::chrome::{self, Icon};
-use crate::labs;
 use crate::grid::{self, CellPosition, Geometry, Selection};
 use crate::input::{self, Action, MAC};
+use crate::labs;
 use crate::theme::{self, FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, Palette};
 use crate::{ai, commands};
 use find::FileSearch;
 use layout::{DropSide, Screens};
 
-const SIDEBAR_WIDTH: f32 = 210.0;
-const SIDEBAR_MIN_WINDOW: f32 = 680.0;
+const SIDEBAR_WIDTH: f32 = 236.0;
+const SIDEBAR_MIN_WINDOW: f32 = 740.0;
 const SEARCH_ID: &str = "terminal search";
+const IDLE_TIP_DELAY: f64 = 10.0;
 
 enum ScreenRequest {
     Split { from: usize, side_by_side: bool },
     Close(usize),
+}
+
+/// The program and arguments that reveal `path` in the desktop file manager.
+///
+/// Each platform gets its native explorer: Finder on macOS, File Explorer on
+/// Windows, and the freedesktop file manager on Linux. `open_link` in
+/// `ai/provider.rs` covers URLs; this covers folders.
+fn reveal_command(path: &std::path::Path, os: &str) -> (String, Vec<String>) {
+    let target = path.to_string_lossy().to_string();
+    match os {
+        "macos" => ("open".to_owned(), vec![target]),
+        // `explorer` returns exit code 1 even when it succeeds, so callers ignore status.
+        "windows" => ("explorer".to_owned(), vec![target]),
+        _ => ("xdg-open".to_owned(), vec![target]),
+    }
+}
+
+fn reveal_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
+    let (program, args) = reveal_command(path, std::env::consts::OS);
+    std::process::Command::new(program)
+        .args(args)
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reveal_command;
+
+    #[test]
+    fn each_platform_reveals_with_its_native_file_manager() {
+        let path = std::path::Path::new("/tmp/project");
+        assert_eq!(reveal_command(path, "macos").0, "open");
+        assert_eq!(reveal_command(path, "windows").0, "explorer");
+        assert_eq!(reveal_command(path, "linux").0, "xdg-open");
+        assert_eq!(reveal_command(path, "freebsd").0, "xdg-open");
+    }
+
+    #[test]
+    fn reveal_command_passes_the_folder_as_a_single_argument() {
+        let path = std::path::Path::new("/tmp/a folder with spaces");
+        let (_, args) = reveal_command(path, "linux");
+        assert_eq!(args.len(), 1);
+        assert_eq!(args[0], "/tmp/a folder with spaces");
+    }
 }
 
 struct Tab {
@@ -111,6 +157,7 @@ pub struct TerminalApp {
     settings_page: SettingsPage,
     rename: Option<String>,
     focus_rename: bool,
+    rename_opened_this_frame: bool,
     cursor_style: theme::CursorStyle,
     assistant: ai::Panel,
     prompt: ai::ShellPrompt,
@@ -125,8 +172,6 @@ pub struct TerminalApp {
     phrase: Option<String>,
     phrase_job: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     file_search: FileSearch,
-    provider_probe: Option<std::sync::mpsc::Receiver<bool>>,
-    provider_checked: bool,
     ai_preferences: ai::Preferences,
     commands: commands::Palette,
     read_output: Option<String>,
@@ -139,6 +184,11 @@ pub struct TerminalApp {
     mouse_cell: Option<CellPosition>,
     wheel: f32,
     selecting: bool,
+    last_activity: f64,
+    idle_tip_started: Option<f64>,
+    idle_tip_index: usize,
+    idle_tip_rect: Option<egui::Rect>,
+    idle_tip_added_until: Option<f64>,
     cwd: Option<PathBuf>,
     host: Option<host::HostClient>,
     #[cfg(target_os = "macos")]
@@ -181,6 +231,7 @@ impl TerminalApp {
             settings_page: SettingsPage::default(),
             rename: None,
             focus_rename: false,
+            rename_opened_this_frame: false,
             cursor_style: theme::CursorStyle::load(cc.storage),
             assistant: ai::Panel::default(),
             prompt: ai::ShellPrompt::default(),
@@ -195,8 +246,6 @@ impl TerminalApp {
             phrase: None,
             phrase_job: None,
             file_search: FileSearch::default(),
-            provider_probe: None,
-            provider_checked: false,
             ai_preferences: ai::Preferences::load(cc.storage),
             commands: commands::Palette::default(),
             read_output: None,
@@ -209,6 +258,11 @@ impl TerminalApp {
             mouse_cell: None,
             wheel: 0.0,
             selecting: false,
+            last_activity: ctx.input(|input| input.time),
+            idle_tip_started: None,
+            idle_tip_index: 0,
+            idle_tip_rect: None,
+            idle_tip_added_until: None,
             cwd: cwd.clone(),
             host: host::connect(ctx),
             #[cfg(target_os = "macos")]
@@ -234,39 +288,46 @@ impl TerminalApp {
     }
 
     fn poll_phrase(&mut self, ctx: &Context) {
-        if self.phrase_job.is_none() {
-            if let Some(line) = self.phrase.take() {
-                if let Some(route) = self.ai_preferences.route() {
-                    let prompt = format!(
-                        "The user typed this in their own language. It may be any language and it is not a shell command: \"{line}\". Understand the meaning and reply with one fenced block that contains only the safest matching shell command. Do not run it."
-                    );
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    let ctx = ctx.clone();
-                    let _ = std::thread::Builder::new()
-                        .name("nerd-phrase".into())
-                        .spawn(move || {
-                            let _ = tx.send(ai::request(&route, &prompt));
-                            ctx.request_repaint();
-                        });
-                    self.phrase_job = Some(rx);
-                }
-            }
+        if self.phrase_job.is_none()
+            && let Some(line) = self.phrase.take()
+            && let Some(route) = self.ai_preferences.route()
+        {
+            let prompt = format!(
+                "The user typed this in their own language. It may be any language and it is not a shell command: \"{line}\". Understand the meaning and reply with one fenced block that contains only the safest matching shell command. Do not run it."
+            );
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ctx = ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("nerd-phrase".into())
+                .spawn(move || {
+                    let _ = tx.send(ai::request(&route, &prompt));
+                    ctx.request_repaint();
+                });
+            self.phrase_job = Some(rx);
         }
-        let ready = self.phrase_job.as_ref().and_then(|job| match job.try_recv() {
-            Ok(result) => Some(result),
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Some(Err("The model request stopped.".into()))
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-        });
+        let ready = self
+            .phrase_job
+            .as_ref()
+            .and_then(|job| match job.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("The model request stopped.".into()))
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            });
         if let Some(result) = ready {
             self.phrase_job = None;
-            if let Ok(answer) = result {
-                if let Some(command) = ai::suggested_command(&answer) {
-                    self.insert_command(command);
-                }
+            if let Ok(answer) = result
+                && let Some(command) = ai::suggested_command(&answer)
+            {
+                self.insert_command(command);
             }
         }
+    }
+
+    fn queue_run(&mut self, command: String) {
+        self.pending_reason = ai::gate(&command);
+        self.pending_run = Some(command);
     }
 
     fn finish_run(&mut self, command: String) {
@@ -280,7 +341,9 @@ impl TerminalApp {
         let tab = &mut self.tabs[self.active];
         tab.used = true;
         if let Some(session) = &tab.session {
-            let mut bytes = command.into_bytes();
+            // Replace any unsubmitted prompt text so the generated command runs by itself.
+            let mut bytes = vec![0x15, 0x0b]; // Ctrl+U, then Ctrl+K.
+            bytes.extend(command.into_bytes());
             bytes.push(b'\r');
             if let Err(error) = session.write(&bytes) {
                 tab.error = Some(format!("Could not run the command: {error:#}"));
@@ -290,10 +353,10 @@ impl TerminalApp {
 
     fn insert_command(&mut self, command: String) {
         let tab = &mut self.tabs[self.active];
-        if let Some(session) = &tab.session {
-            if let Err(error) = session.paste(&command) {
-                tab.error = Some(format!("Could not insert the command: {error:#}"));
-            }
+        if let Some(session) = &tab.session
+            && let Err(error) = session.paste(&command)
+        {
+            tab.error = Some(format!("Could not insert the command: {error:#}"));
         }
     }
 
@@ -317,7 +380,8 @@ impl TerminalApp {
             Some(current) => {
                 let split_id = self.next_split;
                 self.next_split += 1;
-                self.layout.split_around(current, id, side_by_side, split_id);
+                self.layout
+                    .split_around(current, id, side_by_side, split_id);
             }
             None => self.layout = Screens::Shell(id),
         }
@@ -368,7 +432,9 @@ impl TerminalApp {
             match client.open(size.0, size.1, self.cwd.as_deref()) {
                 Ok(shell) => return (Some(shell), None),
                 Err(error) => {
-                    eprintln!("Could not reach the session host, opening a shell in this window: {error:#}")
+                    eprintln!(
+                        "Could not reach the session host, opening a shell in this window: {error:#}"
+                    )
                 }
             }
         }
@@ -469,6 +535,7 @@ impl TerminalApp {
                         .unwrap_or_default(),
                 );
                 self.focus_rename = true;
+                self.rename_opened_this_frame = true;
             }
             Action::Shortcuts => self.shortcuts_open = true,
             Action::ReadOutput => {
@@ -499,6 +566,11 @@ impl TerminalApp {
             Action::ZoomIn => self.font_size = (self.font_size + 1.0).min(MAX_FONT_SIZE),
             Action::ZoomOut => self.font_size = (self.font_size - 1.0).max(MIN_FONT_SIZE),
             Action::ResetZoom => self.font_size = FONT_SIZE,
+            Action::OpenFolder => {
+                if let Some(path) = self.cwd.as_deref() {
+                    let _ = reveal_in_file_manager(path);
+                }
+            }
         }
     }
 }
@@ -516,24 +588,6 @@ impl eframe::App for TerminalApp {
     }
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        if !self.provider_checked && self.ai_preferences.model().is_none() && !self.ai_preferences.wizard {
-            self.provider_checked = true;
-            let (tx, rx) = std::sync::mpsc::channel();
-            let ctx = ctx.clone();
-            let _ = std::thread::Builder::new().name("nerd-ollama-probe".into()).spawn(move || {
-                let _ = tx.send(ai::ollama_reachable());
-                ctx.request_repaint();
-            });
-            self.provider_probe = Some(rx);
-        }
-        if let Some(probe) = &self.provider_probe {
-            if let Ok(running) = probe.try_recv() {
-                self.provider_probe = None;
-                if !running && self.ai_preferences.model().is_none() {
-                    self.ai_preferences.open_wizard();
-                }
-            }
-        }
         let modal_open = self.paste.is_some()
             || self.shortcuts_open
             || self.file_search.open
@@ -554,6 +608,17 @@ impl eframe::App for TerminalApp {
             }
         });
         let mut events = ctx.input(|i| i.events.clone());
+        let now = ctx.input(|input| input.time);
+        // Mouse movement is allowed so users can reach the tip's floating Add to line button.
+        // Keyboard input dismisses the tip and restarts the idle timer.
+        let user_activity = events
+            .iter()
+            .any(|event| matches!(event, Event::Key { pressed: true, .. } | Event::Text(_)));
+        if user_activity {
+            self.last_activity = now;
+            self.idle_tip_started = None;
+            self.idle_tip_added_until = None;
+        }
         if !modal_open {
             if self.toolbar_focused && ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.toolbar_focused = false;
@@ -591,17 +656,28 @@ impl eframe::App for TerminalApp {
         let use_sidebar = self.sidebar_visible && ctx.content_rect().width() >= SIDEBAR_MIN_WINDOW;
         if use_sidebar {
             self.sidebar(ctx, palette);
-            self.workspace_header(ctx, palette);
-        } else {
-            self.toolbar(ctx, palette);
         }
+        self.toolbar(ctx, palette);
         let searching = self.search.is_some();
         self.search_bar(ctx, palette);
         self.shortcut_bar(ctx, palette);
         if searching || modal_open {
             events.clear();
         }
-        if let Some(overlay) = self.status_overlay(ctx, palette, use_sidebar) {
+        let terminal_rect = egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(if use_sidebar {
+                        palette.workspace
+                    } else {
+                        palette.terminal
+                    })
+                    .inner_margin(if use_sidebar { 16 } else { 0 }),
+            )
+            .show(ctx, |ui| ui.max_rect());
+        if let Some(overlay) =
+            self.status_overlay(ctx, palette, use_sidebar, terminal_rect.response.rect)
+        {
             events.retain(|event| !matches!(event, Event::PointerButton { pos, pressed: true, .. } if overlay.contains(*pos)));
         }
         egui::CentralPanel::default()
@@ -612,14 +688,14 @@ impl eframe::App for TerminalApp {
                     } else {
                         palette.terminal
                     })
-                    .inner_margin(if use_sidebar { 13 } else { 0 }),
+                    .inner_margin(if use_sidebar { 16 } else { 0 }),
             )
             .show(ctx, |ui| {
                 let pane = ui.max_rect();
                 if use_sidebar {
                     ui.painter().rect(
                         pane,
-                        10,
+                        14,
                         palette.terminal,
                         Stroke::new(1.0, palette.border),
                         egui::StrokeKind::Inside,
@@ -629,5 +705,26 @@ impl eframe::App for TerminalApp {
             });
         self.poll_phrase(ctx);
         self.modal(ctx);
+        let assistant_open = self.search.is_some()
+            || self.paste.is_some()
+            || self.shortcuts_open
+            || self.file_search.open
+            || self.settings_open
+            || self.read_output.is_some()
+            || self.assistant.open
+            || self.prompt.open
+            || self.examples.open
+            || self.pending_run.is_some()
+            || self.labs.open
+            || self.ai_preferences.wizard
+            || self.commands.open
+            || self.rename.is_some();
+        let terminal_visible = self.tabs.get(self.active).is_some_and(|tab| {
+            tab.session
+                .as_ref()
+                .is_some_and(|session| !session.exited())
+                && !tab.scrolled
+        });
+        self.idle_tip(ctx, palette, terminal_visible && !assistant_open);
     }
 }

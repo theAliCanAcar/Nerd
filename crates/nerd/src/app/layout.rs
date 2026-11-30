@@ -62,7 +62,13 @@ impl Screens {
     }
 
     /// Move an existing screen beside another one.
-    pub(super) fn move_beside(&mut self, shell: usize, target: usize, side: DropSide, split_id: u64) -> bool {
+    pub(super) fn move_beside(
+        &mut self,
+        shell: usize,
+        target: usize,
+        side: DropSide,
+        split_id: u64,
+    ) -> bool {
         if shell == target || !self.contains(shell) || !self.contains(target) {
             return false;
         }
